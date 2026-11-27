@@ -19,6 +19,7 @@ export default function VideoStage({
   classProgressPercent,
   user,
   iframeRef,
+  onIframeMount,
   vdoPlayerError,
   coverImage,
   onVdoReload,
@@ -51,6 +52,20 @@ export default function VideoStage({
   const userDismissedRef = useRef({});
   const isNativePlayerOpenRef = useRef(false);
   const lastLayoutRef = useRef(null);
+
+  const setIframeRef = useCallback(
+    (node) => {
+      if (typeof iframeRef === 'function') {
+        iframeRef(node);
+      } else if (iframeRef && typeof iframeRef === 'object') {
+        iframeRef.current = node;
+      }
+      if (typeof onIframeMount === 'function') {
+        onIframeMount(node);
+      }
+    },
+    [iframeRef, onIframeMount]
+  );
 
   const getPlayerLayout = useCallback(() => {
     if (isOverlayOpen) {
@@ -589,7 +604,7 @@ export default function VideoStage({
               <>
                 <iframe
                   key={vdoCipher?.otp || videoUrl}
-                  ref={iframeRef}
+                  ref={setIframeRef}
                   src={videoUrl}
                   className="h-full w-full block border-0"
                   allow="autoplay; encrypted-media; picture-in-picture; fullscreen"

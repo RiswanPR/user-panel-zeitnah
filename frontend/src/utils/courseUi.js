@@ -559,3 +559,19 @@ export function isReloadRequestSuperseded(requestSeq, latestSeq, requestedClassI
   return false;
 }
 
+/**
+ * Coalesces progress save options arriving while another save is in flight
+ * so an ended/completed or forced save is never silently dropped or downgraded.
+ */
+export function mergePendingSaveOptions(existingPending, incomingOptions = {}) {
+  const incomingCompleted = Boolean(incomingOptions?.completed);
+  const incomingForce = Boolean(incomingOptions?.force);
+  if (!incomingCompleted && !incomingForce) {
+    return existingPending || null;
+  }
+  return {
+    completed: Boolean(existingPending?.completed || incomingCompleted),
+    force: Boolean(existingPending?.force || incomingForce || incomingCompleted),
+  };
+}
+

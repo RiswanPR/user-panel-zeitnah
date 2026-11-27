@@ -31,6 +31,7 @@ import {
   resolveProgressEndpoint,
   shouldSyncProgressRefs,
   isReloadRequestSuperseded,
+  mergePendingSaveOptions,
 } from "../../utils/courseUi";
 import { calculatePlaybackProgress } from "../../utils/playerUnits";
 import { AuthContext } from "../../context/AuthContext";
@@ -299,8 +300,12 @@ function ClassView() {
 
   // Playback & Progress Refs
   const iframeRef = useRef(null);
+  const [mountedIframe, setMountedIframe] = useState(null);
+  const handleIframeMount = useCallback((node) => {
+    iframeRef.current = node;
+    setMountedIframe((prev) => (prev === node ? prev : node));
+  }, []);
   const playerRef = useRef(null);
-  const saveInFlightRef = useRef(false);
   const lastSyncedRef = useRef({
     currentTime: 0,
     duration: 0,
@@ -711,6 +716,7 @@ function ClassView() {
   useEffect(() => {
     const classData = data?.class;
     const boundClassId = classData?._id;
+    const targetIframe = mountedIframe;
     const videoSource = getClassVideoSource(
       data?.course?.type,
       classData?.videoSource
@@ -719,7 +725,8 @@ function ClassView() {
       videoSource === "s3" ||
       !classData?.vdoCipher?.otp ||
       !classData?.vdoCipher?.playbackInfo ||
-      !iframeRef.current ||
+      !targetIframe ||
+      iframeRef.current !== targetIframe ||
       !boundClassId ||
       boundClassId !== activeClassId
     ) {
@@ -727,6 +734,12 @@ function ClassView() {
     }
     let cancelled = false;
     let cleanup = () => {};
+    let saveInFlight = false;
+    let pendingSaveOptions = null;
+    let completedPersisted = Boolean(
+      dataRef.current?.progress?.classProgress?.completed ||
+      (latestSnapshotRef.current?.classId === boundClassId && latestSnapshotRef.current?.completed)
+    );
 
     const buildProgressSnapshot = async (completed = false) => {
       if (!playerRef.current) return null;
@@ -744,9 +757,10 @@ function ClassView() {
         savedBase.coveredSeconds,
         Number(sessionCoveredSeconds) || 0
       );
+      const isCompleted = Boolean(completed || completedPersisted);
       const snapshot = createProgressSnapshot({
         classId: boundClassId,
-        completed,
+        completed: isCompleted,
         currentTimeSeconds: Math.round(currentTimeSeconds),
         durationSeconds: Math.round(durationSeconds),
         totalCoveredSeconds: Math.round(totalCoveredSeconds),
@@ -760,12 +774,34 @@ function ClassView() {
       completed = false,
       force = false,
     } = {}) => {
-      if (cancelled || !playerRef.current || saveInFlightRef.current || !boundClassId) return;
+      if (cancelled || !playerRef.current || !boundClassId) return;
+
+      const effectiveCompleted = Boolean(completed && !completedPersisted);
+      if (completed && completedPersisted && !force) {
+        return;
+      }
+
+      if (saveInFlight) {
+        if (effectiveCompleted || force) {
+          pendingSaveOptions = mergePendingSaveOptions(pendingSaveOptions, {
+            completed: effectiveCompleted,
+            force,
+          });
+          if (effectiveCompleted) {
+            captureFinalSnapshotSync(true);
+          }
+        }
+        return;
+      }
+
+      saveInFlight = true;
+      let shouldDrainPending = false;
       try {
-        const snapshot = await buildProgressSnapshot(completed);
-        if (!snapshot) return;
+        const snapshot = await buildProgressSnapshot(effectiveCompleted);
+        if (!snapshot || cancelled) return;
         if (
           !force &&
+          !effectiveCompleted &&
           snapshot.totalPlayedSeconds <= 0 &&
           snapshot.totalCoveredSeconds <= 0 &&
           snapshot.currentTimeSeconds <= 0
@@ -774,6 +810,7 @@ function ClassView() {
         const previous = lastSyncedRef.current;
         if (
           !force &&
+          !effectiveCompleted &&
           snapshot.totalPlayedSeconds - previous.totalPlayed < 15 &&
           snapshot.totalCoveredSeconds - previous.totalCovered < 10 &&
           Math.abs(snapshot.currentTimeSeconds - previous.currentTime) < 15
@@ -784,12 +821,15 @@ function ClassView() {
         const endpoint = resolveProgressEndpoint(targetClassId);
         if (!targetClassId || !endpoint || !body) return;
 
-        saveInFlightRef.current = true;
         if (targetClassId === activeClassIdRef.current) {
           setSyncState("saving");
         }
 
         const res = await api.post(endpoint, body);
+
+        if (res.data?.classProgress?.completed || body.completed) {
+          completedPersisted = true;
+        }
 
         if (targetClassId === activeClassIdRef.current) {
           lastSyncedRef.current = {
@@ -807,7 +847,20 @@ function ClassView() {
           setSyncState("error");
         }
       } finally {
-        saveInFlightRef.current = false;
+        saveInFlight = false;
+        if (!cancelled && pendingSaveOptions && boundClassId === activeClassIdRef.current) {
+          if (completedPersisted && pendingSaveOptions.completed) {
+            pendingSaveOptions = null;
+          } else {
+            shouldDrainPending = true;
+          }
+        }
+      }
+
+      if (shouldDrainPending) {
+        const nextSave = pendingSaveOptions;
+        pendingSaveOptions = null;
+        await persistProgress(nextSave);
       }
     };
 
@@ -846,8 +899,16 @@ function ClassView() {
       });
     };
 
-    const captureFinalSnapshotSync = () => {
-      if (!playerRef.current?.video || !boundClassId) return latestSnapshotRef.current;
+    const captureFinalSnapshotSync = (forceCompleted = false) => {
+      if (!playerRef.current?.video || !boundClassId) {
+        if (forceCompleted && latestSnapshotRef.current && latestSnapshotRef.current.classId === boundClassId) {
+          latestSnapshotRef.current = {
+            ...latestSnapshotRef.current,
+            completed: true,
+          };
+        }
+        return latestSnapshotRef.current;
+      }
       try {
         const player = playerRef.current;
         const currentTimeSeconds = Number(player.video.currentTime) || 0;
@@ -856,7 +917,12 @@ function ClassView() {
         const savedBase = savedProgressBaseRef.current;
         const snapshot = createProgressSnapshot({
           classId: boundClassId,
-          completed: prevSnapshot?.completed || false,
+          completed: Boolean(
+            forceCompleted ||
+            completedPersisted ||
+            prevSnapshot?.completed ||
+            pendingSaveOptions?.completed
+          ),
           currentTimeSeconds: Math.round(currentTimeSeconds),
           durationSeconds: Math.round(durationSeconds) || prevSnapshot?.durationSeconds || 0,
           totalCoveredSeconds: Math.max(
@@ -902,11 +968,17 @@ function ClassView() {
         }, 25000);
 
         await loadVdoCipherApi();
-        if (cancelled || !iframeRef.current || !window.VdoPlayer || boundClassId !== activeClassIdRef.current) {
+        if (
+          cancelled ||
+          !iframeRef.current ||
+          iframeRef.current !== targetIframe ||
+          !window.VdoPlayer ||
+          boundClassId !== activeClassIdRef.current
+        ) {
           clearWatchdog();
           return;
         }
-        const player = window.VdoPlayer.getInstance(iframeRef.current);
+        const player = window.VdoPlayer.getInstance(targetIframe);
         playerRef.current = player;
 
         const onLoadedMetadata = () => {
@@ -945,7 +1017,7 @@ function ClassView() {
           void persistProgress({ force: true });
         };
         const onEnded = () => {
-          if (cancelled) return;
+          if (cancelled || completedPersisted) return;
           void persistProgress({ completed: true, force: true });
         };
         const progressInterval = window.setInterval(async () => {
@@ -1057,12 +1129,13 @@ function ClassView() {
     void setupPlayer();
     return () => {
       cancelled = true;
-      captureFinalSnapshotSync();
+      captureFinalSnapshotSync(Boolean(pendingSaveOptions?.completed));
+      pendingSaveOptions = null;
       cleanup();
       flushLatestProgress();
       playerRef.current = null;
     };
-  }, [activeClassId, data?.class?._id, data?.class?.vdoCipher?.otp, data?.class?.vdoCipher?.playbackInfo, vdoReloadCount]);
+  }, [activeClassId, data?.class?._id, data?.class?.vdoCipher?.otp, data?.class?.vdoCipher?.playbackInfo, vdoReloadCount, mountedIframe]);
 
   // VdoCipher reload handler with request sequencing
   const handleVdoReload = useCallback(async () => {
@@ -1157,6 +1230,7 @@ function ClassView() {
   // S3 HLS & NATIVE PROGRESS & VIDEO COMPLETION
   // Double-save race guarded, seek-jump filtered, throttled state updates
   // ══════════════════════════════════════════════════════════
+  const handleS3ProgressUpdateRef = useRef(null);
   const handleS3ProgressUpdate = useCallback(
     ({ currentTime, duration, completed: isExplicitlyCompleted, classId: eventClassId }) => {
       const targetClassId = eventClassId || dataRef.current?.class?._id || activeClassIdRef.current;
@@ -1204,8 +1278,22 @@ function ClassView() {
           s3State.maxCoveredSeconds >= effectiveDuration * 0.85);
 
       const shouldSave = now - s3State.lastSaveTime > 15000 || isEnding;
-      if (isEnding && s3State.lastCurrentTime === effectiveCurrentTime && !isExplicitlyCompleted) return;
-      if (!shouldSave || s3State.saveInFlight) return;
+      if (isEnding && s3State.lastCurrentTime === effectiveCurrentTime && !isExplicitlyCompleted) {
+        s3State.lastCurrentTime = effectiveCurrentTime;
+        return;
+      }
+      if (!shouldSave || s3State.saveInFlight) {
+        if (s3State.saveInFlight && isEnding && !s3State.hasTriggeredCompletionModal) {
+          s3State.pendingCompletion = {
+            currentTime: effectiveCurrentTime,
+            duration: effectiveDuration,
+            completed: true,
+            classId: targetClassId,
+          };
+        }
+        s3State.lastCurrentTime = effectiveCurrentTime;
+        return;
+      }
 
       s3State.lastSaveTime = now;
       s3State.lastCurrentTime = effectiveCurrentTime;
@@ -1232,7 +1320,10 @@ function ClassView() {
 
       const { targetClassId: sendClassId, body } = sanitizeProgressPayload(snapshot, targetClassId);
       const endpoint = resolveProgressEndpoint(sendClassId);
-      if (!endpoint || !body) return;
+      if (!endpoint || !body) {
+        s3State.saveInFlight = false;
+        return;
+      }
 
       api
         .post(endpoint, body)
@@ -1266,10 +1357,19 @@ function ClassView() {
         })
         .finally(() => {
           s3State.saveInFlight = false;
+          const queued = s3State.pendingCompletion;
+          if (queued && queued.classId === activeClassIdRef.current) {
+            s3State.pendingCompletion = null;
+            handleS3ProgressUpdateRef.current?.(queued);
+          }
         });
     },
     [autoPlayNext, toast]
   );
+
+  useEffect(() => {
+    handleS3ProgressUpdateRef.current = handleS3ProgressUpdate;
+  }, [handleS3ProgressUpdate]);
 
   // Cross-platform video seek handler (Native VdoCipher App + Web Iframe Player)
   const handleSeek = useCallback(
@@ -1583,6 +1683,7 @@ function ClassView() {
               classProgressPercent={classProgressPercent}
               user={user}
               iframeRef={iframeRef}
+              onIframeMount={handleIframeMount}
               vdoPlayerError={vdoPlayerError}
               coverImage={cls?.coverImage || course?.coverImage}
               onVdoReload={handleVdoReload}

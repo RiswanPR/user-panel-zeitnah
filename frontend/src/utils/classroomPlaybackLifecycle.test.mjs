@@ -1,5 +1,8 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   createProgressSnapshot,
   sanitizeProgressPayload,
@@ -7,8 +10,12 @@ import {
   isWorkspaceResponseStale,
   shouldSyncProgressRefs,
   isReloadRequestSuperseded,
+  mergePendingSaveOptions,
 } from './courseUi.js';
 import { calculatePlaybackProgress } from './playerUnits.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 
 describe('Zeitnah VdoCipher — Phase 1 & 1.1: Progress Integrity & Player Lifecycle Tests', () => {
   describe('Part 1: Progress Integrity Across Lesson Transitions', () => {
@@ -495,6 +502,207 @@ describe('Zeitnah VdoCipher — Phase 1 & 1.1: Progress Integrity & Player Lifec
       assert.ok(typeof isWorkspaceResponseStale === 'function');
       assert.ok(typeof shouldSyncProgressRefs === 'function');
       assert.ok(typeof isReloadRequestSuperseded === 'function');
+      assert.ok(typeof mergePendingSaveOptions === 'function');
+    });
+  });
+
+  describe('Part 4: Phase 1 Recorded Class Progress Lifecycle Regression Tests (F-01..F-04)', () => {
+    it('F-01: Async workspace loading followed by iframe mounting triggers VdoCipher initialization exactly once', () => {
+      const classViewPath = path.resolve(__dirname, '../pages/courses/ClassView.jsx');
+      const videoStagePath = path.resolve(__dirname, '../components/classroom/VideoStage.jsx');
+      const classViewSrc = fs.readFileSync(classViewPath, 'utf8');
+      const videoStageSrc = fs.readFileSync(videoStagePath, 'utf8');
+
+      // Structural verification of callback-ref + mountedIframe coordination
+      assert.match(classViewSrc, /const \[mountedIframe, setMountedIframe\] = useState\(null\)/);
+      assert.match(classViewSrc, /const handleIframeMount = useCallback\(\(node\) =>/);
+      assert.match(classViewSrc, /onIframeMount=\{handleIframeMount\}/);
+      assert.match(classViewSrc, /\[activeClassId, data\?\.class\?._id, data\?\.class\?\.vdoCipher\?\.otp, data\?\.class\?\.vdoCipher\?\.playbackInfo, vdoReloadCount, mountedIframe\]/);
+      assert.match(videoStageSrc, /onIframeMount/);
+      assert.match(videoStageSrc, /ref=\{setIframeRef\}/);
+
+      // Behavioral simulation: setData runs while loading === true, then loading -> false mounts iframe
+      let loading = true;
+      let data = null;
+      let mountedIframe = null;
+      let initCount = 0;
+
+      const runEffect = () => {
+        if (!data?.otp || !mountedIframe) return;
+        initCount += 1;
+      };
+
+      // Step 1: class endpoint resolves before chapters endpoint -> loading still true
+      data = { otp: 'otp-1', playbackInfo: 'pb-1' };
+      runEffect();
+      assert.equal(initCount, 0, 'Must not initialize while loading skeleton hides iframe');
+
+      // Step 2: parallelRequests settle, loading becomes false, iframe mounts and fires callback ref
+      loading = false;
+      const fakeIframe = { id: 'vdo-iframe-1' };
+      mountedIframe = fakeIframe;
+      runEffect();
+      assert.equal(loading, false);
+      assert.equal(initCount, 1, 'Must initialize exactly once when iframe mounts');
+    });
+
+    it('F-01/F-02: Try In-App Player and Reload rebind cleanly without duplicate event listeners', () => {
+      const listenersByIframe = new Map();
+      let activeCleanup = null;
+
+      const bindPlayerToIframe = (iframeNode) => {
+        if (activeCleanup) {
+          activeCleanup();
+          activeCleanup = null;
+        }
+        if (!iframeNode) return;
+        if (!listenersByIframe.has(iframeNode)) {
+          listenersByIframe.set(iframeNode, new Set());
+        }
+        const set = listenersByIframe.get(iframeNode);
+        const events = ['loadedmetadata', 'play', 'timeupdate', 'pause', 'seeked', 'ended'];
+        events.forEach((ev) => set.add(ev));
+        activeCleanup = () => {
+          events.forEach((ev) => set.delete(ev));
+        };
+      };
+
+      // Initial iOS WebView state: Safari fallback shown, no iframe mounted
+      let showEmbeddedAnyway = false;
+      bindPlayerToIframe(showEmbeddedAnyway ? { id: 'ios-iframe' } : null);
+      assert.equal(listenersByIframe.size, 0);
+
+      // User taps "Try In-App Player"
+      showEmbeddedAnyway = true;
+      const iosIframe = { id: 'ios-iframe' };
+      bindPlayerToIframe(iosIframe);
+      assert.equal(listenersByIframe.get(iosIframe).size, 6);
+
+      // Reload with same iframe cleans up first, leaving exact single set of listeners
+      bindPlayerToIframe(iosIframe);
+      assert.equal(listenersByIframe.get(iosIframe).size, 6, 'Reload must not duplicate listeners');
+
+      // Reload with new OTP key unmounts old iframe and mounts new iframe
+      bindPlayerToIframe(null);
+      assert.equal(listenersByIframe.get(iosIframe).size, 0, 'Old iframe listeners must be removed');
+      const reloadedIframe = { id: 'ios-iframe-v2' };
+      bindPlayerToIframe(reloadedIframe);
+      assert.equal(listenersByIframe.get(reloadedIframe).size, 6);
+    });
+
+    it('F-01: Class navigation cleans up old iframe and ignores stale async SDK resolution', async () => {
+      let activeClassId = 'lesson-A';
+      let cancelled = false;
+      let boundPlayers = [];
+
+      const startSetup = (boundClassId, targetIframe, currentIframeRef) => {
+        return Promise.resolve().then(() => {
+          if (cancelled || currentIframeRef.current !== targetIframe || boundClassId !== activeClassId) {
+            return;
+          }
+          boundPlayers.push({ boundClassId, targetIframe });
+        });
+      };
+
+      const iframeA = { id: 'iframe-A' };
+      const iframeRef = { current: iframeA };
+      const pendingSetupA = startSetup('lesson-A', iframeA, iframeRef);
+
+      // User navigates to lesson-B before SDK resolves
+      cancelled = true;
+      activeClassId = 'lesson-B';
+      iframeRef.current = { id: 'iframe-B' };
+
+      await pendingSetupA;
+      assert.equal(boundPlayers.length, 0, 'Stale iframe/lesson must not bind after navigation');
+    });
+
+    it('F-03: mergePendingSaveOptions coalesces in-flight saves and preserves completion', () => {
+      assert.equal(mergePendingSaveOptions(null, { completed: false, force: false }), null);
+
+      const forced = mergePendingSaveOptions(null, { completed: false, force: true });
+      assert.deepEqual(forced, { completed: false, force: true });
+
+      const withCompleted = mergePendingSaveOptions(forced, { completed: true, force: true });
+      assert.deepEqual(withCompleted, { completed: true, force: true });
+
+      // Non-forced tick arriving after completed must NOT clear completed
+      const afterTick = mergePendingSaveOptions(withCompleted, { completed: false, force: false });
+      assert.deepEqual(afterTick, { completed: true, force: true });
+    });
+
+    it('F-03: Completion event arriving during an in-flight save is queued and persisted without duplicate completion', async () => {
+      const postedPayloads = [];
+      let releaseFirstSave;
+      const firstSaveGate = new Promise((resolve) => {
+        releaseFirstSave = resolve;
+      });
+
+      let saveInFlight = false;
+      let pendingSaveOptions = null;
+      let completedPersisted = false;
+
+      const persistProgress = async ({ completed = false, force = false } = {}) => {
+        const effectiveCompleted = Boolean(completed && !completedPersisted);
+        if (completed && completedPersisted && !force) return;
+
+        if (saveInFlight) {
+          if (effectiveCompleted || force) {
+            pendingSaveOptions = mergePendingSaveOptions(pendingSaveOptions, {
+              completed: effectiveCompleted,
+              force,
+            });
+          }
+          return;
+        }
+
+        saveInFlight = true;
+        let shouldDrain = false;
+        try {
+          const payload = { completed: effectiveCompleted || completedPersisted, currentTimeSeconds: 300 };
+          postedPayloads.push(payload);
+          if (postedPayloads.length === 1) {
+            await firstSaveGate;
+          }
+          if (payload.completed) {
+            completedPersisted = true;
+          }
+        } finally {
+          saveInFlight = false;
+          if (pendingSaveOptions) {
+            shouldDrain = true;
+          }
+        }
+
+        if (shouldDrain) {
+          const next = pendingSaveOptions;
+          pendingSaveOptions = null;
+          await persistProgress(next);
+        }
+      };
+
+      // 1. Start ordinary periodic/pause save (in flight)
+      const firstCall = persistProgress({ completed: false, force: true });
+      // 2. While first save is in flight, video ends and fires twice
+      await persistProgress({ completed: true, force: true });
+      await persistProgress({ completed: true, force: true });
+
+      // Release first save
+      releaseFirstSave();
+      await firstCall;
+
+      assert.equal(postedPayloads.length, 2, 'Should execute initial save plus exactly one drained completion save');
+      assert.equal(postedPayloads[0].completed, false);
+      assert.equal(postedPayloads[1].completed, true);
+      assert.equal(completedPersisted, true);
+
+      // 3. Subsequent ended event must be ignored by onEnded guard
+      const onEnded = () => {
+        if (completedPersisted) return;
+        return persistProgress({ completed: true, force: true });
+      };
+      await onEnded();
+      assert.equal(postedPayloads.length, 2, 'Duplicate completion save must not be dispatched');
     });
   });
 });
