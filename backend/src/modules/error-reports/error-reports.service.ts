@@ -13,16 +13,15 @@ export class ErrorReportsService {
   constructor(
     @InjectModel(ErrorReport.name)
     private errorReportModel: Model<ErrorReportDocument>,
-  ) {}
+  ) { }
 
   async create(data: any, userId?: string) {
     // 1. Sanitize Data (Prevent secrets from being saved)
     const sanitizedData = this.sanitizePayload(data);
 
-    // Validate userId to prevent Mongoose CastError on invalid or placeholder values (e.g. 'Unknown')
+    // Validate verified userId exclusively (never trust userId fields from request body)
     let validUserId: Types.ObjectId | undefined;
-    const candidateUserId =
-      userId || sanitizedData?.userId || sanitizedData?.authentication?.userId;
+    const candidateUserId = userId;
     if (
       candidateUserId &&
       typeof candidateUserId === 'string' &&

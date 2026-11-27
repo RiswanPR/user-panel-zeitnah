@@ -23,15 +23,35 @@ function CourseChapters() {
   const [data, setData] = useState(null);
   const [enquiryModalOpen, setEnquiryModalOpen] = useState(false);
 
+  const [errorState, setErrorState] = useState(null);
+  const [reloadNonce, setReloadNonce] = useState(0);
+
   useEffect(() => {
     let mounted = true;
     const loadChapters = async () => {
       try {
         setLoading(true);
+        setErrorState(null);
         const res = await api.get(`/courses/${courseId}/chapters`);
         if (mounted) setData(res.data);
       } catch (error) {
         console.error("Failed to load chapters:", error);
+        if (mounted) {
+          const status = error?.response?.status;
+          const resData = error?.response?.data || {};
+          setErrorState({
+            status,
+            feeBlocked: Boolean(resData.feeBlocked),
+            message:
+              resData.accessReason ||
+              resData.message ||
+              (status === 404
+                ? "This course syllabus could not be found."
+                : status === 403
+                  ? "Course enrollment or fee settlement is required to view this syllabus."
+                  : "Unable to load course syllabus right now."),
+          });
+        }
       } finally {
         if (mounted) setLoading(false);
       }
@@ -40,7 +60,7 @@ function CourseChapters() {
     return () => {
       mounted = false;
     };
-  }, [courseId]);
+  }, [courseId, reloadNonce]);
 
   // Unified authoritative curriculum model
   const curriculum = useMemo(() => {
@@ -92,31 +112,56 @@ function CourseChapters() {
   }
 
   if (!data || !data.course) {
+    const isForbidden = errorState?.status === 403;
+    const isNotFound = errorState?.status === 404;
     return (
       <div className="flex min-h-[60vh] flex-col items-center justify-center text-center max-w-md mx-auto space-y-4">
+        <div className="w-12 h-12 rounded-2xl bg-surface-elevated border border-border flex items-center justify-center text-warning">
+          <Lock className="w-5 h-5" />
+        </div>
+        <h2 className="font-heading font-bold text-lg text-text-primary">
+          {isForbidden
+            ? errorState?.feeBlocked
+              ? "Course Access On Hold"
+              : "Enrollment Required"
+            : isNotFound
+              ? "Course Not Found"
+              : "Unable to Load Syllabus"}
+        </h2>
         <p className="text-text-muted text-sm font-medium">
-          Unable to load course syllabus right now.
+          {errorState?.message || "Unable to load course syllabus right now."}
         </p>
-        <button
-          type="button"
-          onClick={() => navigate("/courses")}
-          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-surface-elevated border border-border text-xs font-semibold text-text-primary hover:bg-surface-elevated/80 transition-all cursor-pointer"
-        >
-          <ArrowLeft className="w-3.5 h-3.5" />
-          Back to Courses
-        </button>
+        <div className="flex items-center gap-3">
+          {!isForbidden && !isNotFound && (
+            <button
+              type="button"
+              onClick={() => setReloadNonce((n) => n + 1)}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-brand-mint text-bg-base text-xs font-bold uppercase tracking-wider hover:bg-brand-mint/90 transition-all cursor-pointer min-h-[44px]"
+            >
+              Try Again
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => navigate("/courses")}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-surface-elevated border border-border text-xs font-semibold text-text-primary hover:bg-surface-elevated/80 transition-all cursor-pointer min-h-[44px]"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            Back to Courses
+          </button>
+        </div>
       </div>
     );
   }
 
-  const { course, chapters = [], purchased } = data;
+  const { course, chapters = [], purchased, feeBlocked, accessReason } = data;
+  const isFeeBlocked = Boolean(feeBlocked || course?.feeBlocked);
   const isPurchased =
-    !!purchased ||
-    !!course?.learningProgress ||
-    !!course?.purchased ||
-    !!course?.isPurchased ||
-    !!course?.isEnrolled ||
-    !!curriculum?.course?.isEnrolled;
+    !isFeeBlocked &&
+    (Boolean(purchased) ||
+      course?.purchased === true ||
+      course?.isPurchased === true ||
+      course?.isEnrolled === true);
   const learningProgress = course?.learningProgress;
   const completionPercent = curriculum?.overallProgress?.completionPercent ??
     Math.min(100, Math.max(0, Math.round(learningProgress?.completionPercent || 0)));
@@ -239,11 +284,10 @@ function CourseChapters() {
                 </div>
                 <div className="h-2 w-full overflow-hidden rounded-full bg-surface-elevated">
                   <div
-                    className={`h-full rounded-full transition-all duration-700 ${
-                      completionPercent >= 100
-                        ? "bg-success"
-                        : "bg-gradient-to-r from-brand-mint to-brand-yellow"
-                    }`}
+                    className={`h-full rounded-full transition-all duration-700 ${completionPercent >= 100
+                      ? "bg-success"
+                      : "bg-gradient-to-r from-brand-mint to-brand-yellow"
+                      }`}
                     style={{ width: `${completionPercent}%` }}
                   />
                 </div>
@@ -268,10 +312,10 @@ function CourseChapters() {
                 <button
                   type="button"
                   onClick={() => setEnquiryModalOpen(true)}
-                  className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-brand-yellow text-bg-base font-bold text-xs uppercase tracking-wider shadow-md hover:bg-brand-yellow/90 transition-all cursor-pointer focus-ring"
+                  className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-brand-yellow text-brand-navy font-bold text-xs uppercase tracking-wider shadow-md hover:bg-brand-yellow/90 transition-all cursor-pointer focus-ring"
                 >
                   <HelpCircle className="w-4 h-4" />
-                  <span>Enquire About Course</span>
+                  <span>{isFeeBlocked ? "Resolve Access Hold" : "Enquire About Course"}</span>
                 </button>
               )}
             </div>
@@ -280,7 +324,26 @@ function CourseChapters() {
       </motion.section>
 
       {/* ── Unlocked/Locked Guidance Notice ── */}
-      {!isPurchased && String(course.type || "").trim().toLowerCase() === "recording" ? (
+      {!isPurchased && isFeeBlocked ? (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-xl border border-warning/30 bg-warning/10 p-4 sm:p-5">
+          <div className="flex items-start gap-3">
+            <Lock className="w-5 h-5 text-warning shrink-0 mt-0.5" />
+            <div>
+              <h3 className="text-sm font-bold text-text-primary">Course Access On Hold</h3>
+              <p className="text-xs text-text-muted mt-0.5">
+                {accessReason || course?.accessReason || "Access to full course modules is paused due to a pending fee balance or administrative hold."}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setEnquiryModalOpen(true)}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-brand-yellow text-brand-navy text-xs font-bold uppercase tracking-wider hover:bg-brand-yellow/90 transition-all shrink-0 cursor-pointer"
+          >
+            Contact Support
+          </button>
+        </div>
+      ) : !isPurchased && String(course.type || "").trim().toLowerCase() === "recording" ? (
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-xl border border-brand-mint/20 bg-brand-mint/5 p-4 sm:p-5">
           <div className="flex items-start gap-3">
             <BookOpen className="w-5 h-5 text-brand-mint shrink-0 mt-0.5" />
@@ -313,7 +376,7 @@ function CourseChapters() {
           <button
             type="button"
             onClick={() => setEnquiryModalOpen(true)}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-brand-yellow text-bg-base text-xs font-bold uppercase tracking-wider hover:bg-brand-yellow/90 transition-all shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-brand-yellow text-brand-navy text-xs font-bold uppercase tracking-wider hover:bg-brand-yellow/90 transition-all shrink-0 cursor-pointer"
           >
             Enquire Now
           </button>

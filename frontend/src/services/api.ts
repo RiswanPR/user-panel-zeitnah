@@ -90,8 +90,13 @@ api.interceptors.request.use(async (config) => {
     }
   }
 
-  // Proactive token refresh: if access token is expired but refresh token exists, refresh before dispatching
-  if (!isRefreshExempt && storage.isAccessTokenExpired() && storage.getRefreshToken()) {
+  // Proactive token refresh: if access token is expired and a session exists
+  // (refresh token on native, or HttpOnly cookie session on web), refresh before dispatching
+  const canAttemptRefresh = Boolean(
+    storage.getRefreshToken() ||
+    (!storage.isNativeApp() && (storage.getSessionExpiresAt() || storage.getAccessToken())),
+  );
+  if (!isRefreshExempt && storage.isAccessTokenExpired() && canAttemptRefresh) {
     try {
       await getRefreshedToken();
     } catch {
@@ -107,6 +112,13 @@ api.interceptors.request.use(async (config) => {
     } else {
       config.headers.Authorization = `Bearer ${token}`;
     }
+  }
+
+  // CSRF defense-in-depth header for cookie-authenticated mutations
+  if (config.headers?.set) {
+    config.headers.set("X-Requested-With", "XMLHttpRequest");
+  } else {
+    config.headers["X-Requested-With"] = "XMLHttpRequest";
   }
 
   // Generate and attach correlation ID
@@ -153,8 +165,9 @@ export const getRefreshedToken = async (): Promise<string | null> => {
     return refreshPromise;
   }
 
+  const isNative = storage.isNativeApp();
   const refreshToken = storage.getRefreshToken();
-  if (!refreshToken) {
+  if (isNative && !refreshToken) {
     forceLogout();
     return null;
   }
@@ -163,7 +176,7 @@ export const getRefreshedToken = async (): Promise<string | null> => {
     try {
       const res = await api.post(
         "/auth/refresh-token",
-        { refreshToken },
+        isNative && refreshToken ? { refreshToken } : {},
         { _isRefreshRequest: true } as any,
       );
 

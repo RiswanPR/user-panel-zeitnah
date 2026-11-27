@@ -9,10 +9,11 @@ import {
 } from '@nestjs/common';
 
 import axios from 'axios';
+import * as crypto from 'crypto';
 
-import { InjectModel } from '@nestjs/mongoose';
+import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 
-import { Model, Types } from 'mongoose';
+import { Connection, Model, Types } from 'mongoose';
 
 import { Course, CourseDocument } from './schemas/course.schema';
 
@@ -48,6 +49,7 @@ import {
 import { escapeRegex } from '../../common/utils/regex.util';
 import { SignedUrlService } from '../../common/aws/signed-url.service';
 import { HlsService } from './hls.service';
+import { resolveJwtSecrets } from '../auth/jwt-secrets.util';
 
 @Injectable()
 export class CoursesService {
@@ -65,7 +67,10 @@ export class CoursesService {
     private hlsService: HlsService,
     @Optional()
     private emailService?: EmailService,
-  ) {}
+    @Optional()
+    @InjectConnection()
+    private readonly connection?: Connection,
+  ) { }
 
   private getEmailService(): EmailService {
     if (!this.emailService) {
@@ -198,23 +203,194 @@ export class CoursesService {
     return calculateLearningStreak(activityDates);
   }
 
-  private hasActiveEnrollmentAccess(enrollment: any): boolean {
-    if (!enrollment) return false;
-    if (enrollment.isActive === false || enrollment.accessRevoked === true) {
-      return false;
+  private readonly blockedEnrollmentStatuses = new Set([
+    'revoked',
+    'suspended',
+    'cancelled',
+    'inactive',
+    'expired',
+  ]);
+
+  private readonly feeBlockedEnrollmentStatuses = new Set([
+    'fee_blocked',
+    'fee_hold',
+    'blocked',
+    'overdue',
+    'hold',
+    'unpaid_blocked',
+    'suspended_fee',
+  ]);
+
+  private evaluateEnrollmentAccess(
+    enrollment: any,
+    user?: any,
+    ledgerEntry?: any,
+  ): {
+    hasAccess: boolean;
+    feeBlocked: boolean;
+    accessReason: string | null;
+  } {
+    if (!enrollment) {
+      return {
+        hasAccess: false,
+        feeBlocked: false,
+        accessReason: 'Course not purchased',
+      };
     }
-    const status = String(enrollment.status || '')
+
+    const userAccessStatus = String(user?.accessStatus || '')
       .trim()
       .toLowerCase();
-    if (
-      status &&
-      ['revoked', 'suspended', 'cancelled', 'inactive', 'expired'].includes(
-        status,
-      )
-    ) {
-      return false;
+    const userFeeDenied =
+      user?.feeAccessDenied === true ||
+      user?.feeBlocked === true ||
+      this.feeBlockedEnrollmentStatuses.has(userAccessStatus);
+
+    const enrollmentFeeStatus = String(enrollment.feeStatus || '')
+      .trim()
+      .toLowerCase();
+    const enrollmentAccessStatus = String(enrollment.accessStatus || '')
+      .trim()
+      .toLowerCase();
+    const enrollmentStatus = String(enrollment.status || '')
+      .trim()
+      .toLowerCase();
+
+    const ledgerStatus = String(
+      ledgerEntry?.status || ledgerEntry?.accessStatus || '',
+    )
+      .trim()
+      .toLowerCase();
+    const ledgerBlocked = Boolean(
+      ledgerEntry &&
+        (ledgerEntry.accessBlocked === true ||
+          ledgerEntry.feeAccessDenied === true ||
+          ledgerEntry.canAccess === false ||
+          this.feeBlockedEnrollmentStatuses.has(ledgerStatus)),
+    );
+
+    const isFeeBlocked =
+      enrollment.feeAccessDenied === true ||
+      enrollment.feeBlocked === true ||
+      this.feeBlockedEnrollmentStatuses.has(enrollmentFeeStatus) ||
+      this.feeBlockedEnrollmentStatuses.has(enrollmentAccessStatus) ||
+      (Number(enrollment.pendingBalance) > 0 &&
+        enrollment.accessBlocked === true) ||
+      ledgerBlocked ||
+      userFeeDenied;
+
+    if (isFeeBlocked) {
+      return {
+        hasAccess: false,
+        feeBlocked: true,
+        accessReason:
+          String(
+            enrollment.accessReason ||
+              ledgerEntry?.accessReason ||
+              user?.accessReason ||
+              '',
+          ).trim() ||
+          'Course access is temporarily on hold due to a pending fee balance',
+      };
     }
-    return true;
+
+    if (enrollment.isActive === false || enrollment.accessRevoked === true) {
+      return {
+        hasAccess: false,
+        feeBlocked: false,
+        accessReason:
+          String(enrollment.accessReason || '').trim() ||
+          'Enrollment access has been deactivated',
+      };
+    }
+
+    if (
+      (enrollmentStatus &&
+        this.blockedEnrollmentStatuses.has(enrollmentStatus)) ||
+      (enrollmentAccessStatus &&
+        this.blockedEnrollmentStatuses.has(enrollmentAccessStatus))
+    ) {
+      return {
+        hasAccess: false,
+        feeBlocked: false,
+        accessReason:
+          String(enrollment.accessReason || '').trim() ||
+          `Enrollment status is ${enrollmentStatus || enrollmentAccessStatus}`,
+      };
+    }
+
+    return {
+      hasAccess: true,
+      feeBlocked: false,
+      accessReason: null,
+    };
+  }
+
+  private hasActiveEnrollmentAccess(
+    enrollment: any,
+    user?: any,
+    ledgerEntry?: any,
+  ): boolean {
+    return this.evaluateEnrollmentAccess(enrollment, user, ledgerEntry)
+      .hasAccess;
+  }
+
+  private async getStudentFeeLedgerMap(
+    user: any,
+  ): Promise<Map<string, any>> {
+    const ledgerMap = new Map<string, any>();
+    try {
+      const db = this.connection?.db;
+      if (!db || !user?._id) {
+        return ledgerMap;
+      }
+      const userIdStr = user._id.toString();
+      const filters: any[] = [{ studentId: user._id }, { userId: user._id }];
+      if (Types.ObjectId.isValid(userIdStr)) {
+        filters.push({ studentId: userIdStr }, { userId: userIdStr });
+      }
+      const docs = await db
+        .collection('student_fee_ledgers')
+        .find({ $or: filters })
+        .toArray();
+      for (const doc of docs) {
+        const key = doc?.courseId ? String(doc.courseId) : '__global__';
+        ledgerMap.set(key, doc);
+      }
+    } catch {
+      // Collection optional or unavailable in isolated unit tests
+    }
+    return ledgerMap;
+  }
+
+  private getCourseLedgerEntry(
+    ledgerMap: Map<string, any>,
+    courseId: string,
+  ) {
+    return ledgerMap.get(courseId) || ledgerMap.get('__global__');
+  }
+
+  private buildAccessForbiddenException(
+    courseId: string,
+    access: { hasAccess: boolean; feeBlocked: boolean; accessReason: string | null },
+    defaultMessage: string,
+    hasEnrollment: boolean,
+  ): ForbiddenException {
+    const message = access.feeBlocked
+      ? access.accessReason ||
+        'Course access is temporarily on hold due to a pending fee balance'
+      : hasEnrollment && !access.hasAccess
+        ? access.accessReason || 'Enrollment does not grant access to this course'
+        : defaultMessage;
+
+    return new ForbiddenException({
+      statusCode: 403,
+      message,
+      code: access.feeBlocked ? 'COURSE_FEE_BLOCKED' : 'COURSE_ACCESS_DENIED',
+      feeBlocked: Boolean(hasEnrollment && access.feeBlocked),
+      accessReason: hasEnrollment && !access.hasAccess ? access.accessReason : message,
+      courseId,
+    });
   }
 
   private findUserEnrollment(user: any, courseId: string) {
@@ -222,6 +398,74 @@ export class CoursesService {
     return user.course.find(
       (entry: any) => entry?.courseId && entry.courseId.toString() === courseId,
     );
+  }
+
+  private isRecordingCourse(course: any): boolean {
+    return (
+      String(course?.type || '')
+        .trim()
+        .toLowerCase() === 'recording'
+    );
+  }
+
+  private isFreePreviewClass(course: any, classId: string): boolean {
+    if (!this.isRecordingCourse(course) || !classId) {
+      return false;
+    }
+    const firstTwoChapters = (course?.chapters || []).slice(0, 2);
+    return firstTwoChapters.some((ch: any) =>
+      ch?.classes?.some((cls: any) => cls?._id?.toString() === classId),
+    );
+  }
+
+  private async verifyClassStreamAccess(
+    userId: string,
+    classId: string,
+    existingUser?: UserDocument | null,
+  ): Promise<{ course: any; user: any; enrollment: any; purchased: boolean }> {
+    if (!userId) {
+      throw new UnauthorizedException('User authentication required');
+    }
+    if (!Types.ObjectId.isValid(classId)) {
+      throw new NotFoundException('Class not found');
+    }
+
+    const [course, user] = await Promise.all([
+      this.courseModel.findOne({ 'chapters.classes._id': classId }),
+      existingUser ? Promise.resolve(existingUser) : this.userModel.findById(userId),
+    ]);
+
+    if (!course) {
+      throw new NotFoundException('Class not found');
+    }
+    if (!user) {
+      throw new UnauthorizedException('User not found');
+    }
+    if (user.account_Status?.isBlocked || user.account_Status?.isDeleted) {
+      throw new ForbiddenException('Account restricted');
+    }
+
+    const courseIdStr = course._id.toString();
+    const ledgerMap = await this.getStudentFeeLedgerMap(user);
+    const enrollment = this.findUserEnrollment(user, courseIdStr);
+    const access = this.evaluateEnrollmentAccess(
+      enrollment,
+      user,
+      this.getCourseLedgerEntry(ledgerMap, courseIdStr),
+    );
+    const purchased = access.hasAccess;
+    const isUnlocked = purchased || this.isFreePreviewClass(course, classId);
+
+    if (!isUnlocked) {
+      throw this.buildAccessForbiddenException(
+        courseIdStr,
+        access,
+        'Purchase course to access class',
+        Boolean(enrollment),
+      );
+    }
+
+    return { course, user, enrollment, purchased };
   }
 
   private validateProgressPayload(payload: UpdateClassProgressDto) {
@@ -568,13 +812,16 @@ export class CoursesService {
   async getAllCourses(query: GetCoursesDto, userId?: string) {
     const filter: any = {};
 
-    // SEARCH
+    // SEARCH (escaped to prevent regex injection / ReDoS)
     if (query.search) {
-      filter.name = {
-        $regex: query.search,
+      const cleanSearch = escapeRegex(query.search.trim());
+      if (cleanSearch) {
+        filter.name = {
+          $regex: cleanSearch,
 
-        $options: 'i',
-      };
+          $options: 'i',
+        };
+      }
     }
 
     // TYPE FILTER
@@ -587,16 +834,24 @@ export class CoursesService {
     });
 
     const userCourseMap = new Map<string, any>();
+    let currentUser: any = null;
+    let ledgerMap = new Map<string, any>();
     if (userId) {
-      const user = await this.userModel
+      currentUser = await this.userModel
         .findById(userId)
-        .select('course')
+        .select('course feeAccessDenied feeBlocked accessStatus accessReason')
         .lean();
-      if (user?.course) {
-        user.course.forEach((c: any) => {
+      if (currentUser?.course) {
+        currentUser.course.forEach((c: any) => {
           if (c?.courseId) {
             userCourseMap.set(c.courseId.toString(), c);
           }
+        });
+      }
+      if (currentUser) {
+        ledgerMap = await this.getStudentFeeLedgerMap({
+          ...currentUser,
+          _id: userId,
         });
       }
     }
@@ -604,13 +859,47 @@ export class CoursesService {
     const formatted = await Promise.all(
       courses.map(async (c) => {
         const courseObj = c.toObject();
-        const userCourse = userCourseMap.get(c._id.toString());
-        const learningProgress = userCourse
+        const courseIdStr = c._id.toString();
+        const userCourse = userCourseMap.get(courseIdStr);
+        const access = this.evaluateEnrollmentAccess(
+          userCourse,
+          currentUser,
+          this.getCourseLedgerEntry(ledgerMap, courseIdStr),
+        );
+        const purchased = access.hasAccess;
+        const feeBlocked = Boolean(userCourse && access.feeBlocked);
+        const accessReason =
+          userCourse && !access.hasAccess ? access.accessReason : null;
+        const learningProgress = purchased
           ? this.summariseLearningProgress(c, userCourse)
           : null;
 
+        // Redact nested class video/exercise payloads on public/catalog listing
+        const safeChapters = (courseObj.chapters || []).map((ch: any) => ({
+          _id: ch._id,
+          title: ch.title,
+          order: ch.order,
+          uniqueCode: ch.uniqueCode,
+          totalClasses: ch.classes?.length || 0,
+        }));
+
         const mapped = {
-          ...courseObj,
+          _id: courseObj._id,
+          name: courseObj.name,
+          accessType: courseObj.accessType,
+          Total_Fees: courseObj.Total_Fees,
+          type: courseObj.type,
+          description: courseObj.description,
+          coverImage: courseObj.coverImage,
+          image: courseObj.image,
+          order: courseObj.order,
+          createdAt: (courseObj as any).createdAt,
+          updatedAt: (courseObj as any).updatedAt,
+          chapterCount: safeChapters.length,
+          chapters: safeChapters,
+          purchased,
+          feeBlocked,
+          accessReason,
           learningProgress,
         };
         return this.signCourseImages(mapped, true);
@@ -647,6 +936,8 @@ export class CoursesService {
       throw new NotFoundException('User not found');
     }
 
+    const ledgerMap = await this.getStudentFeeLedgerMap(user);
+
     // USER COURSE IDS
     const courseIds = (user.course || [])
       .map((course: any) => course.courseId)
@@ -658,18 +949,46 @@ export class CoursesService {
       },
     });
 
-    // ADD PROGRESS
+    // ADD PROGRESS & ENFORCEMENT
     const formatted = await Promise.all(
       courses.map(async (course) => {
-        const progress = this.findUserEnrollment(user, course._id.toString());
-        const learningProgress = progress
-          ? this.summariseLearningProgress(course, progress)
-          : null;
+        const courseIdStr = course._id.toString();
+        const enrollment = this.findUserEnrollment(user, courseIdStr);
+        const access = this.evaluateEnrollmentAccess(
+          enrollment,
+          user,
+          this.getCourseLedgerEntry(ledgerMap, courseIdStr),
+        );
+        const purchased = access.hasAccess;
+        const learningProgress =
+          purchased && enrollment
+            ? this.summariseLearningProgress(course, enrollment)
+            : null;
+        const courseObj = course.toObject();
 
-        const mapped = {
-          ...course.toObject(),
-          learningProgress,
-        };
+        const mapped = purchased
+          ? {
+              ...courseObj,
+              purchased: true,
+              feeBlocked: false,
+              accessReason: null,
+              learningProgress,
+            }
+          : {
+              ...courseObj,
+              chapters: (courseObj.chapters || []).map((ch: any) => ({
+                _id: ch._id,
+                title: ch.title,
+                order: ch.order,
+                uniqueCode: ch.uniqueCode,
+                totalClasses: ch.classes?.length || 0,
+                locked: true,
+              })),
+              purchased: false,
+              feeBlocked: access.feeBlocked,
+              accessReason: access.accessReason,
+              learningProgress: null,
+            };
         return this.signCourseImages(mapped, true);
       }),
     );
@@ -686,6 +1005,20 @@ export class CoursesService {
       throw new NotFoundException('User not found');
     }
 
+    const ledgerMap = await this.getStudentFeeLedgerMap(user);
+    const activeCourseIds = (user.course || [])
+      .filter((entry: any) => {
+        if (!entry?.courseId || !Types.ObjectId.isValid(entry.courseId)) {
+          return false;
+        }
+        return this.hasActiveEnrollmentAccess(
+          entry,
+          user,
+          this.getCourseLedgerEntry(ledgerMap, entry.courseId.toString()),
+        );
+      })
+      .map((entry: any) => entry.courseId);
+
     const courseIds = (user.course || [])
       .map((course: any) => course.courseId)
       .filter((id: any) => id && Types.ObjectId.isValid(id));
@@ -701,12 +1034,19 @@ export class CoursesService {
 
     const courseProgress = await Promise.all(
       courses.map(async (course) => {
-        const enrollment = this.findUserEnrollment(user, course._id.toString());
-        const learningProgress = enrollment
-          ? this.summariseLearningProgress(course, enrollment)
-          : null;
+        const courseIdStr = course._id.toString();
+        const enrollment = this.findUserEnrollment(user, courseIdStr);
+        const access = this.evaluateEnrollmentAccess(
+          enrollment,
+          user,
+          this.getCourseLedgerEntry(ledgerMap, courseIdStr),
+        );
+        const learningProgress =
+          access.hasAccess && enrollment
+            ? this.summariseLearningProgress(course, enrollment)
+            : null;
 
-        if (enrollment && learningProgress) {
+        if (access.hasAccess && enrollment && learningProgress) {
           enrollment.learningProgress = learningProgress;
           totalClasses += learningProgress.totalClasses;
           completedClasses += learningProgress.completedClasses;
@@ -718,6 +1058,9 @@ export class CoursesService {
           name: course.name,
           coverImage: course.coverImage || (course as any).image,
           type: course.type,
+          purchased: access.hasAccess,
+          feeBlocked: access.feeBlocked,
+          accessReason: access.hasAccess ? null : access.accessReason,
           learningProgress,
         };
         return this.signCourseImages(mapped, true);
@@ -736,7 +1079,7 @@ export class CoursesService {
     );
 
     const completedCourses = user.gamification.completedCourses;
-    const totalCourses = courseIds.length;
+    const totalCourses = activeCourseIds.length;
 
     return {
       summary: {
@@ -799,19 +1142,24 @@ export class CoursesService {
     }
 
     const user = userId ? await this.userModel.findById(userId) : null;
-    const enrollment = this.findUserEnrollment(user, course._id.toString());
-    let purchased = false;
-
-    if (user) {
-      purchased = Boolean(
-        enrollment && this.hasActiveEnrollmentAccess(enrollment),
-      );
-    }
+    const courseIdStr = course._id.toString();
+    const ledgerMap = user ? await this.getStudentFeeLedgerMap(user) : new Map();
+    const enrollment = this.findUserEnrollment(user, courseIdStr);
+    const access = this.evaluateEnrollmentAccess(
+      enrollment,
+      user,
+      this.getCourseLedgerEntry(ledgerMap, courseIdStr),
+    );
+    const purchased = Boolean(user && access.hasAccess);
+    const feeBlocked = Boolean(user && enrollment && access.feeBlocked);
+    const accessReason =
+      user && enrollment && !access.hasAccess ? access.accessReason : null;
 
     const courseObj = course.toObject();
-    const learningProgress = enrollment
-      ? this.summariseLearningProgress(course, enrollment)
-      : null;
+    const learningProgress =
+      purchased && enrollment
+        ? this.summariseLearningProgress(course, enrollment)
+        : null;
 
     const isRecording =
       String(course.type || '')
@@ -896,11 +1244,16 @@ export class CoursesService {
 
     const formattedCourse = await this.signCourseImages({
       ...courseObj,
+      purchased,
+      feeBlocked,
+      accessReason,
       learningProgress,
     });
 
     return {
       purchased,
+      feeBlocked,
+      accessReason,
 
       course: formattedCourse,
     };
@@ -921,19 +1274,21 @@ export class CoursesService {
     }
 
     const user = userId ? await this.userModel.findById(userId) : null;
+    const ledgerMap = user ? await this.getStudentFeeLedgerMap(user) : new Map();
     const enrollment = this.findUserEnrollment(user, courseId);
-    let purchased = false;
-    let learningProgress: any = null;
-
-    // CHECK PURCHASE
-    if (user) {
-      purchased = Boolean(
-        enrollment && this.hasActiveEnrollmentAccess(enrollment),
-      );
-      learningProgress = enrollment
+    const access = this.evaluateEnrollmentAccess(
+      enrollment,
+      user,
+      this.getCourseLedgerEntry(ledgerMap, courseId),
+    );
+    const purchased = Boolean(user && access.hasAccess);
+    const feeBlocked = Boolean(user && enrollment && access.feeBlocked);
+    const accessReason =
+      user && enrollment && !access.hasAccess ? access.accessReason : null;
+    const learningProgress =
+      purchased && enrollment
         ? this.summariseLearningProgress(course, enrollment)
         : null;
-    }
 
     const isRecording =
       String(course.type || '')
@@ -942,6 +1297,10 @@ export class CoursesService {
 
     const chapters = course.chapters.map(
       (chapter: any, chapterIndex: number) => {
+        const rawChapter =
+          typeof chapter.toObject === 'function'
+            ? chapter.toObject()
+            : { ...chapter };
         const chapterClasses = chapter.classes || [];
         const normalisedClasses = chapterClasses.map((cls: any) =>
           this.getNormalisedClassProgress(
@@ -959,15 +1318,53 @@ export class CoursesService {
         const progressPercent =
           chapterClasses.length > 0
             ? Math.min(
-                100,
-                Math.round((completedClasses / chapterClasses.length) * 100),
-              )
+              100,
+              Math.round((completedClasses / chapterClasses.length) * 100),
+            )
             : 0;
 
         const isUnlocked = purchased || (isRecording && chapterIndex < 2);
 
+        const mappedClasses = chapterClasses.map((cls: any, clsIdx: number) => {
+          const rawCls =
+            typeof cls.toObject === 'function' ? cls.toObject() : { ...cls };
+          const progress = normalisedClasses[clsIdx];
+
+          if (!isUnlocked) {
+            return {
+              _id: rawCls._id,
+              title: rawCls.title,
+              order: rawCls.order,
+              duration: rawCls.duration,
+              description: rawCls.description,
+              coverImage: rawCls.coverImage || rawCls.thumbnail,
+              exerciseCount: rawCls.exercises?.length || 0,
+              locked: true,
+            };
+          }
+
+          return {
+            ...rawCls,
+            exerciseCount: rawCls.exercises?.length || 0,
+            progressPercent: progress?.progressPercent || 0,
+            completed: progress?.completed || false,
+            completedAt: progress?.completedAt || null,
+            classProgress: progress,
+            locked: false,
+          };
+        });
+
         return {
-          ...chapter.toObject(),
+          _id: rawChapter._id,
+          package: rawChapter.package,
+          title: rawChapter.title,
+          order: rawChapter.order,
+          description: rawChapter.description,
+          coverImage: rawChapter.coverImage,
+          imageName: rawChapter.imageName,
+          uniqueCode: rawChapter.uniqueCode,
+          courseId: rawChapter.courseId,
+          classes: mappedClasses,
 
           totalClasses: chapterClasses.length,
 
@@ -997,6 +1394,12 @@ export class CoursesService {
 
       description: course.description,
 
+      purchased,
+
+      feeBlocked,
+
+      accessReason,
+
       learningProgress,
 
       chapters,
@@ -1004,6 +1407,10 @@ export class CoursesService {
 
     return {
       purchased,
+
+      feeBlocked,
+
+      accessReason,
 
       course: formattedCourse,
 
@@ -1020,6 +1427,9 @@ export class CoursesService {
     chapterCode: string,
     userId?: string,
   ) {
+    if (!Types.ObjectId.isValid(courseId)) {
+      throw new NotFoundException('Course not found');
+    }
     const course = await this.courseModel.findById(courseId);
 
     if (!course) {
@@ -1035,17 +1445,20 @@ export class CoursesService {
       throw new NotFoundException('Chapter not found');
     }
 
-    let purchased = false;
-
     // CHECK PURCHASE
     const user = userId ? await this.userModel.findById(userId) : null;
-    const enrollment = this.findUserEnrollment(user, course._id.toString());
-
-    if (user) {
-      purchased = Boolean(
-        enrollment && this.hasActiveEnrollmentAccess(enrollment),
-      );
-    }
+    const courseIdStr = course._id.toString();
+    const ledgerMap = user ? await this.getStudentFeeLedgerMap(user) : new Map();
+    const enrollment = this.findUserEnrollment(user, courseIdStr);
+    const access = this.evaluateEnrollmentAccess(
+      enrollment,
+      user,
+      this.getCourseLedgerEntry(ledgerMap, courseIdStr),
+    );
+    const purchased = Boolean(user && access.hasAccess);
+    const feeBlocked = Boolean(user && enrollment && access.feeBlocked);
+    const accessReason =
+      user && enrollment && !access.hasAccess ? access.accessReason : null;
 
     const isRecording =
       String(course.type || '')
@@ -1119,7 +1532,14 @@ export class CoursesService {
 
     return {
       purchased,
-      course: formattedCourse,
+      feeBlocked,
+      accessReason,
+      course: {
+        ...formattedCourse,
+        purchased,
+        feeBlocked,
+        accessReason,
+      },
       chapter: formattedCourse.chapters[0],
       classes: formattedCourse.chapters[0].classes,
     };
@@ -1177,10 +1597,18 @@ export class CoursesService {
     }
 
     // PURCHASE CHECK (reuse the single user query)
-    const enrollment = this.findUserEnrollment(user, course._id.toString());
-    const purchased = Boolean(
-      enrollment && this.hasActiveEnrollmentAccess(enrollment),
+    const courseIdStr = course._id.toString();
+    const ledgerMap = user ? await this.getStudentFeeLedgerMap(user) : new Map();
+    const enrollment = this.findUserEnrollment(user, courseIdStr);
+    const access = this.evaluateEnrollmentAccess(
+      enrollment,
+      user,
+      this.getCourseLedgerEntry(ledgerMap, courseIdStr),
     );
+    const purchased = access.hasAccess;
+    const feeBlocked = Boolean(enrollment && access.feeBlocked);
+    const accessReason =
+      enrollment && !access.hasAccess ? access.accessReason : null;
 
     const isRecording =
       String(course.type || '')
@@ -1192,9 +1620,14 @@ export class CoursesService {
     );
     const isUnlocked = purchased || (isRecording && isFreePreviewClass);
 
-    // BLOCK ACCESS - Return 403 Forbidden for unenrolled users
+    // BLOCK ACCESS - Return structured 403 Forbidden for unenrolled / fee-blocked users
     if (!isUnlocked) {
-      throw new ForbiddenException('Purchase course to access class');
+      throw this.buildAccessForbiddenException(
+        courseIdStr,
+        access,
+        'Purchase course to access class',
+        Boolean(enrollment),
+      );
     }
 
     // FIND CHAPTER
@@ -1251,14 +1684,14 @@ export class CoursesService {
     const learningProgress = enrollment
       ? this.summariseLearningProgress(course, enrollment)
       : {
-          totalClasses: this.getCourseTotalClasses(course),
-          watchedClasses: 0,
-          completedClasses: 0,
-          completionPercent: 0,
-          streak: 0,
-          averageWatchTime: '',
-          certificateEligible: false,
-        };
+        totalClasses: this.getCourseTotalClasses(course),
+        watchedClasses: 0,
+        completedClasses: 0,
+        completionPercent: 0,
+        streak: 0,
+        averageWatchTime: '',
+        certificateEligible: false,
+      };
 
     const duration = Date.now() - startTime;
     if (duration > 3000) {
@@ -1269,6 +1702,8 @@ export class CoursesService {
 
     return {
       purchased,
+      feeBlocked,
+      accessReason,
       isFreePreview: !purchased && isUnlocked,
 
       course: {
@@ -1349,7 +1784,9 @@ export class CoursesService {
       throw new ForbiddenException('Account restricted');
     }
 
-    const enrollment = this.findUserEnrollment(user, course._id.toString());
+    const courseIdStr = course._id.toString();
+    const ledgerMap = await this.getStudentFeeLedgerMap(user);
+    const enrollment = this.findUserEnrollment(user, courseIdStr);
 
     const isRecording =
       String(course.type || '')
@@ -1369,9 +1806,17 @@ export class CoursesService {
       );
     }
 
-    if (!this.hasActiveEnrollmentAccess(enrollment)) {
-      throw new ForbiddenException(
+    const access = this.evaluateEnrollmentAccess(
+      enrollment,
+      user,
+      this.getCourseLedgerEntry(ledgerMap, courseIdStr),
+    );
+    if (!access.hasAccess) {
+      throw this.buildAccessForbiddenException(
+        courseIdStr,
+        access,
         'Enrollment does not grant access to this course',
+        true,
       );
     }
 
@@ -1407,9 +1852,9 @@ export class CoursesService {
     const existing =
       matchingEntries.length > 0
         ? this.mergeClassProgressEntries(
-            matchingEntries,
-            this.parseDurationToSeconds(cls.duration),
-          )
+          matchingEntries,
+          this.parseDurationToSeconds(cls.duration),
+        )
         : null;
     const previousWatchedMinutes = Math.floor(
       this.normaliseSeconds(existing?.watchedSeconds) / 60,
@@ -1443,18 +1888,18 @@ export class CoursesService {
     const maxPermittedRuntimeDuration =
       referenceKnownDuration > 0
         ? Math.min(
-            MAX_CLASS_DURATION_SECONDS,
-            Math.max(
-              catalogDurationSeconds > 0
-                ? catalogDurationSeconds +
-                    Math.max(60, Math.ceil(catalogDurationSeconds * 0.25))
-                : 0,
-              existingDurationSeconds > 0
-                ? existingDurationSeconds +
-                    Math.max(60, Math.ceil(existingDurationSeconds * 0.25))
-                : 0,
-            ),
-          )
+          MAX_CLASS_DURATION_SECONDS,
+          Math.max(
+            catalogDurationSeconds > 0
+              ? catalogDurationSeconds +
+              Math.max(60, Math.ceil(catalogDurationSeconds * 0.25))
+              : 0,
+            existingDurationSeconds > 0
+              ? existingDurationSeconds +
+              Math.max(60, Math.ceil(existingDurationSeconds * 0.25))
+              : 0,
+          ),
+        )
         : MAX_CLASS_DURATION_SECONDS;
 
     if (
@@ -1486,10 +1931,10 @@ export class CoursesService {
     const maxPermittedPosition =
       activeReferenceDuration > 0
         ? Math.min(
-            MAX_CLASS_DURATION_SECONDS,
-            activeReferenceDuration +
-              Math.max(15, Math.ceil(activeReferenceDuration * 0.1)),
-          )
+          MAX_CLASS_DURATION_SECONDS,
+          activeReferenceDuration +
+          Math.max(15, Math.ceil(activeReferenceDuration * 0.1)),
+        )
         : MAX_CLASS_DURATION_SECONDS;
 
     if (
@@ -1512,11 +1957,11 @@ export class CoursesService {
     const durationSeconds = isPayloadDurationPlausible
       ? payloadDurationSeconds
       : Math.max(
-          knownBaseDuration,
-          payloadDurationSeconds > maxPermittedRuntimeDuration
-            ? 0
-            : payloadDurationSeconds,
-        );
+        knownBaseDuration,
+        payloadDurationSeconds > maxPermittedRuntimeDuration
+          ? 0
+          : payloadDurationSeconds,
+      );
 
     const watchedSeconds = Math.max(
       this.normaliseSeconds(existing?.watchedSeconds),
@@ -1677,7 +2122,7 @@ export class CoursesService {
     if (
       enrollment.learningProgress.totalClasses > 0 &&
       enrollment.learningProgress.completedClasses >=
-        enrollment.learningProgress.totalClasses &&
+      enrollment.learningProgress.totalClasses &&
       !alreadyRewardedCourse
     ) {
       gamification.rewardedCourseIds.push(courseId);
@@ -1805,6 +2250,8 @@ export class CoursesService {
       throw new BadRequestException('Device ID missing');
     }
 
+    await this.verifyClassStreamAccess(userId, classId);
+
     // Clean up expired sessions first (if TTL hasn't kicked in yet)
     await this.activeStreamModel.updateMany(
       { userId, expiresAt: { $lt: new Date() }, status: 'ACTIVE' },
@@ -1840,7 +2287,10 @@ export class CoursesService {
 
       await active.save();
 
-      return { success: true };
+      return {
+        success: true,
+        stopToken: this.generateStopStreamToken(userId, deviceId, classId),
+      };
     }
 
     // Create new stream
@@ -1856,12 +2306,93 @@ export class CoursesService {
       expiresAt,
     });
 
-    return { success: true };
+    return {
+      success: true,
+      stopToken: this.generateStopStreamToken(userId, deviceId, classId),
+    };
+  }
+
+  private getStopStreamSecret(): string {
+    const { accessSecret } = resolveJwtSecrets();
+    return crypto
+      .createHmac('sha256', accessSecret)
+      .update('zeitnah-stop-stream-token-v1')
+      .digest('hex');
+  }
+
+  public generateStopStreamToken(
+    userId: string,
+    deviceId: string,
+    classId: string,
+    ttlMs = 24 * 60 * 60 * 1000,
+  ): string {
+    const expiresAtMs = Date.now() + ttlMs;
+    const payload = Buffer.from(
+      JSON.stringify({ userId, deviceId, classId, exp: expiresAtMs }),
+      'utf8',
+    ).toString('base64url');
+    const sig = crypto
+      .createHmac('sha256', this.getStopStreamSecret())
+      .update(payload)
+      .digest('base64url');
+    return `${payload}.${sig}`;
+  }
+
+  public verifyStopStreamToken(
+    stopToken: string,
+    deviceId: string,
+    classId?: string,
+  ): { userId: string } | null {
+    if (!stopToken || typeof stopToken !== 'string' || !deviceId) {
+      return null;
+    }
+    const parts = stopToken.split('.');
+    if (parts.length !== 2) {
+      return null;
+    }
+    const [payloadB64, sigB64] = parts;
+    const expectedSig = crypto
+      .createHmac('sha256', this.getStopStreamSecret())
+      .update(payloadB64)
+      .digest('base64url');
+
+    const sigBuf = Buffer.from(sigB64);
+    const expectedBuf = Buffer.from(expectedSig);
+    if (
+      sigBuf.length !== expectedBuf.length ||
+      !crypto.timingSafeEqual(sigBuf, expectedBuf)
+    ) {
+      return null;
+    }
+
+    try {
+      const parsed = JSON.parse(
+        Buffer.from(payloadB64, 'base64url').toString('utf8'),
+      );
+      if (
+        !parsed?.userId ||
+        parsed.deviceId !== deviceId ||
+        typeof parsed.exp !== 'number' ||
+        Date.now() > parsed.exp
+      ) {
+        return null;
+      }
+      if (classId && parsed.classId && parsed.classId !== classId) {
+        return null;
+      }
+      return { userId: String(parsed.userId) };
+    } catch {
+      return null;
+    }
   }
 
   async heartbeat(userId: string, deviceId: string, classId?: string) {
     if (!deviceId) {
       throw new BadRequestException('Device ID missing');
+    }
+
+    if (classId) {
+      await this.verifyClassStreamAccess(userId, classId);
     }
 
     const expiresAt = new Date(Date.now() + 90000); // 90 seconds
@@ -1947,10 +2478,11 @@ export class CoursesService {
       throw new UnauthorizedException('Device session expired');
     }
 
-    // C) Determine classId and verify user enrollment
+    // C) Determine classId and verify user has active enrollment/preview access for THAT class's course
     let targetClassId = classId;
     if (!targetClassId) {
       for (const c of user.course || []) {
+        if (!this.hasActiveEnrollmentAccess(c)) continue;
         for (const cp of c.classProgress || []) {
           if (cp.classId) {
             targetClassId = cp.classId.toString();
@@ -1968,15 +2500,8 @@ export class CoursesService {
       throw new UnauthorizedException('Session expired or invalid device');
     }
 
-    const isEnrolled = user.course?.some(
-      (c: any) =>
-        c.classProgress?.some(
-          (cp: any) => cp.classId?.toString() === targetClassId,
-        ) || c.courseId,
-    );
-
-    if (!isEnrolled) {
-      throw new ForbiddenException('User is not enrolled in this course');
+    if (!classId) {
+      await this.verifyClassStreamAccess(userId, targetClassId, user);
     }
 
     // D) Recreate purged stream record in a controlled manner
@@ -2026,10 +2551,15 @@ export class CoursesService {
     }
 
     const user = userId ? await this.userModel.findById(userId) : null;
-    const enrollment = this.findUserEnrollment(user, course._id.toString());
-    const purchased = Boolean(
-      enrollment && this.hasActiveEnrollmentAccess(enrollment),
+    const courseIdStr = course._id.toString();
+    const ledgerMap = user ? await this.getStudentFeeLedgerMap(user) : new Map();
+    const enrollment = this.findUserEnrollment(user, courseIdStr);
+    const access = this.evaluateEnrollmentAccess(
+      enrollment,
+      user,
+      this.getCourseLedgerEntry(ledgerMap, courseIdStr),
     );
+    const purchased = access.hasAccess;
 
     const isRecording =
       String(course.type || '')
@@ -2042,7 +2572,12 @@ export class CoursesService {
     const isUnlocked = purchased || (isRecording && isFreePreviewClass);
 
     if (!isUnlocked) {
-      throw new ForbiddenException('Purchase course to access video stream');
+      throw this.buildAccessForbiddenException(
+        courseIdStr,
+        access,
+        'Purchase course to access video stream',
+        Boolean(enrollment),
+      );
     }
 
     let foundClass: any = null;
@@ -2102,10 +2637,15 @@ export class CoursesService {
     }
 
     const user = userId ? await this.userModel.findById(userId) : null;
-    const enrollment = this.findUserEnrollment(user, course._id.toString());
-    const purchased = Boolean(
-      enrollment && this.hasActiveEnrollmentAccess(enrollment),
+    const courseIdStr = course._id.toString();
+    const ledgerMap = user ? await this.getStudentFeeLedgerMap(user) : new Map();
+    const enrollment = this.findUserEnrollment(user, courseIdStr);
+    const access = this.evaluateEnrollmentAccess(
+      enrollment,
+      user,
+      this.getCourseLedgerEntry(ledgerMap, courseIdStr),
     );
+    const purchased = access.hasAccess;
 
     const isRecording =
       String(course.type || '')
@@ -2118,7 +2658,12 @@ export class CoursesService {
     const isUnlocked = purchased || (isRecording && isFreePreviewClass);
 
     if (!isUnlocked) {
-      throw new ForbiddenException('Purchase course to access video stream');
+      throw this.buildAccessForbiddenException(
+        courseIdStr,
+        access,
+        'Purchase course to access video stream',
+        Boolean(enrollment),
+      );
     }
 
     let foundClass: any = null;
@@ -2293,9 +2838,9 @@ export class CoursesService {
       '';
     const recipients = envEmails
       ? envEmails
-          .split(',')
-          .map((e) => e.trim())
-          .filter((e) => e.includes('@'))
+        .split(',')
+        .map((e) => e.trim())
+        .filter((e) => e.includes('@'))
       : [];
 
     if (recipients.length > 0) {

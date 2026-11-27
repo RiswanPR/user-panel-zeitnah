@@ -9,13 +9,15 @@ import { AppModule } from './app.module';
 import { GlobalExceptionFilter } from './common/filters/global-exception.filter';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import { corsOriginDelegate } from './config/cors.config';
+import { getTrustProxyConfig } from './config/proxy.config';
+import { csrfOriginMiddleware } from './common/middleware/csrf-origin.middleware';
 
 async function bootstrap(): Promise<void> {
   const app = await NestFactory.create(AppModule);
 
-  // TRUST PROXY
+  // TRUST PROXY (explicit boundary from proxy.config.ts, never unconditional `true`)
   const expressApp = app.getHttpAdapter().getInstance() as Express;
-  expressApp.set('trust proxy', true);
+  expressApp.set('trust proxy', getTrustProxyConfig());
 
   // INCREASE BODY PARSER PAYLOAD SIZE LIMIT (FIX HTTP 413)
   app.use(express.json({ limit: '50mb' }));
@@ -23,6 +25,9 @@ async function bootstrap(): Promise<void> {
 
   // COOKIE PARSER
   app.use(cookieParser());
+
+  // CSRF ORIGIN / CUSTOM HEADER GUARD FOR COOKIE-AUTH MUTATIONS
+  app.use(csrfOriginMiddleware);
 
   // GLOBAL PREFIX (exclude .well-known for native Android & iOS verification)
   app.setGlobalPrefix('api', {
@@ -77,6 +82,10 @@ async function bootstrap(): Promise<void> {
       'idempotency-key',
       'X-Idempotency-Key',
       'x-idempotency-key',
+      'X-Requested-With',
+      'x-requested-with',
+      'X-CSRF-Token',
+      'x-csrf-token',
     ],
   });
 

@@ -18,10 +18,8 @@ const LearningProgressStrip = memo(function LearningProgressStrip({ courses = []
   const telemetry = useMemo(() => {
     const enrolled = courses.filter(
       (c) =>
-        !!c.learningProgress ||
-        !!c.purchased ||
-        !!c.isPurchased ||
-        !!c.isEnrolled
+        !c.feeBlocked &&
+        (!!c.purchased || !!c.isPurchased || !!c.isEnrolled)
     );
 
     if (enrolled.length === 0) return null;
@@ -33,8 +31,8 @@ const LearningProgressStrip = memo(function LearningProgressStrip({ courses = []
     const avg =
       progressValues.length > 0
         ? Math.round(
-            progressValues.reduce((sum, v) => sum + v, 0) / progressValues.length
-          )
+          progressValues.reduce((sum, v) => sum + v, 0) / progressValues.length
+        )
         : 0;
 
     const completed = enrolled.filter(

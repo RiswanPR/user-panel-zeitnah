@@ -13,6 +13,7 @@ import {
   X,
   Keyboard,
   List,
+  Lock,
   Sparkles,
   BookOpen,
 } from "lucide-react";
@@ -123,6 +124,8 @@ function ClassroomRecoveryCard({
   onBack,
   onReport,
   isTimeout,
+  isAccessDenied,
+  backLabel,
 }) {
   return (
     <div className="min-h-[70vh] flex items-center justify-center p-4 sm:p-6">
@@ -136,7 +139,9 @@ function ClassroomRecoveryCard({
         <div className="absolute -top-24 left-1/2 -translate-x-1/2 w-64 h-32 bg-brand-mint/10 rounded-full blur-3xl pointer-events-none" />
 
         <div className="w-14 h-14 rounded-2xl bg-surface-elevated border border-border flex items-center justify-center mx-auto mb-5 text-brand-mint shadow-inner">
-          {isTimeout ? (
+          {isAccessDenied ? (
+            <Lock className="w-7 h-7 text-warning" />
+          ) : isTimeout ? (
             <Clock className="w-7 h-7 text-brand-yellow" />
           ) : (
             <Sparkles className="w-7 h-7 text-brand-mint" />
@@ -153,7 +158,7 @@ function ClassroomRecoveryCard({
         </div>
 
         <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
-          {onRetry && (
+          {onRetry && !isAccessDenied && (
             <button
               type="button"
               onClick={onRetry}
@@ -170,12 +175,12 @@ function ClassroomRecoveryCard({
               className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl border border-border bg-surface-elevated hover:bg-surface-card text-text-primary text-xs font-semibold uppercase tracking-wider transition-all cursor-pointer focus-ring min-h-[44px]"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
-              Course Syllabus
+              {backLabel || "Course Syllabus"}
             </button>
           )}
         </div>
 
-        {onReport && (
+        {onReport && !isAccessDenied && (
           <div className="mt-6 pt-5 border-t border-border">
             <button
               type="button"
@@ -370,10 +375,18 @@ function ClassView() {
         .catch((err) => {
           if (!isMounted) return;
           const isTimeout = err?.isTimeout || err?.code === "ECONNABORTED";
+          const status = err?.response?.status;
+          const resData = err?.response?.data || {};
           setLoadError({
+            status,
+            isAccessDenied: status === 403,
+            isNotFound: status === 404,
+            feeBlocked: Boolean(resData.feeBlocked),
+            accessReason: resData.accessReason || null,
+            courseId: resData.courseId || null,
             message: isTimeout
               ? "The server is taking too long to respond. Please try again."
-              : err?.response?.data?.message || err?.friendlyMessage || "Could not load chapter workspace.",
+              : resData.accessReason || resData.message || err?.friendlyMessage || "Could not load chapter workspace.",
             isTimeout,
           });
           setLoading(false);
@@ -476,10 +489,19 @@ function ClassView() {
     } catch (error) {
       if (isWorkspaceResponseStale(targetId, latestRequestedClassIdRef.current)) return;
       const isTimeout = error?.isTimeout || error?.code === "ECONNABORTED";
+      const status = error?.response?.status;
+      const resData = error?.response?.data || {};
       setLoadError({
+        status,
+        isAccessDenied: status === 403,
+        isNotFound: status === 404,
+        feeBlocked: Boolean(resData.feeBlocked),
+        accessReason: resData.accessReason || null,
+        courseId: resData.courseId || null,
         message: isTimeout
           ? "The server is taking too long to respond. Please try again."
-          : error?.response?.data?.message ||
+          : resData.accessReason ||
+          resData.message ||
           error?.friendlyMessage ||
           "Could not load class content. Please try again.",
         isTimeout,
@@ -522,6 +544,7 @@ function ClassView() {
     if (!activeClassId) return;
     let heartbeatInterval = null;
     let cachedDeviceId = null;
+    let cachedStopToken = null;
     let isMounted = true;
     let isRecovering = false;
 
@@ -549,11 +572,14 @@ function ClassView() {
 
           try {
             const browserFingerprint = JSON.stringify(getBrowserFingerprint());
-            await api.post("/courses/start-stream", {
+            const recoveryRes = await api.post("/courses/start-stream", {
               classId: activeClassId,
               deviceId: devId,
               browserFingerprint,
             });
+            if (recoveryRes?.data?.stopToken) {
+              cachedStopToken = recoveryRes.data.stopToken;
+            }
             isRecovering = false;
             if (isMounted) {
               startHeartbeat(devId);
@@ -600,11 +626,14 @@ function ClassView() {
         const deviceId = await getDeviceId();
         cachedDeviceId = deviceId;
         const browserFingerprint = JSON.stringify(getBrowserFingerprint());
-        await api.post("/courses/start-stream", {
+        const startRes = await api.post("/courses/start-stream", {
           classId: activeClassId,
           deviceId,
           browserFingerprint,
         });
+        if (startRes?.data?.stopToken) {
+          cachedStopToken = startRes.data.stopToken;
+        }
 
         if (isMounted) {
           startHeartbeat(deviceId);
@@ -635,10 +664,12 @@ function ClassView() {
     const stopStream = async () => {
       try {
         const deviceId = cachedDeviceId || (await getDeviceId());
-        const currentUser = userRef.current;
-        const userId = currentUser?.userId || currentUser?._id || currentUser?.id;
-        if (deviceId && userId) {
-          await api.post("/courses/stop-stream", { deviceId, userId, classId: activeClassId });
+        if (deviceId) {
+          await api.post("/courses/stop-stream", {
+            deviceId,
+            classId: activeClassId,
+            ...(cachedStopToken ? { stopToken: cachedStopToken } : {}),
+          });
         }
       } catch (error) {
         console.warn("[Stream] stop-stream error:", error);
@@ -648,15 +679,22 @@ function ClassView() {
     const handleUnload = () => {
       const deviceId = cachedDeviceId;
       if (!deviceId) return;
-      const currentUser = userRef.current;
-      const userId = currentUser?.userId || currentUser?._id || currentUser?.id;
       const baseUrl = api.defaults.baseURL || window.location.origin + "/api";
       if (navigator.sendBeacon) {
         navigator.sendBeacon(
           `${baseUrl}/courses/stop-stream`,
-          new Blob([JSON.stringify({ deviceId, userId, classId: activeClassId })], {
-            type: "application/json",
-          })
+          new Blob(
+            [
+              JSON.stringify({
+                deviceId,
+                classId: activeClassId,
+                ...(cachedStopToken ? { stopToken: cachedStopToken } : {}),
+              }),
+            ],
+            {
+              type: "application/json",
+            },
+          ),
         );
       }
     };
@@ -1405,7 +1443,7 @@ function ClassView() {
         try {
           iframeRef.current.contentWindow.postMessage(
             JSON.stringify({ event: "seek", value: targetSeconds }),
-            "*"
+            "https://player.vdocipher.com"
           );
         } catch (err) {
           console.warn("[ClassView] Iframe seek error:", err);
@@ -1611,15 +1649,41 @@ function ClassView() {
   }
 
   if (loadError) {
+    const targetCourseId = loadError.courseId || data?.course?._id;
+    const isAccessDenied = loadError.isAccessDenied || loadError.status === 403;
+    const isNotFound = loadError.isNotFound || loadError.status === 404;
+
     return (
       <div className="min-h-screen bg-bg-base text-text-primary flex flex-col">
         <ClassroomRecoveryCard
-          title={loadError.isTimeout ? "Connection Timed Out" : "Something interrupted your lesson"}
-          message={loadError.message || "We couldn't load this learning session. Please check your network connection and retry."}
+          title={
+            isAccessDenied
+              ? loadError.feeBlocked
+                ? "Course Access On Hold"
+                : "Course Enrollment Required"
+              : isNotFound
+                ? "Lesson Not Found"
+                : loadError.isTimeout
+                  ? "Connection Timed Out"
+                  : "Something interrupted your lesson"
+          }
+          message={
+            loadError.accessReason ||
+            loadError.message ||
+            "We couldn't load this learning session. Please check your network connection and retry."
+          }
           isTimeout={loadError.isTimeout}
-          onRetry={() => activeClassId && loadWorkspace(activeClassId)}
-          onBack={() => navigate(data?.course?._id ? `/courses/${data.course._id}/chapters` : "/courses")}
-          onReport={() => setIssueModalOpen(true)}
+          isAccessDenied={isAccessDenied}
+          onRetry={
+            isAccessDenied || isNotFound
+              ? undefined
+              : () => activeClassId && loadWorkspace(activeClassId)
+          }
+          onBack={() =>
+            navigate(targetCourseId ? `/courses/${targetCourseId}/chapters` : "/courses")
+          }
+          backLabel={targetCourseId ? "Course Syllabus" : "Back to Courses"}
+          onReport={isAccessDenied || isNotFound ? undefined : () => setIssueModalOpen(true)}
         />
       </div>
     );
@@ -1843,6 +1907,9 @@ function ClassView() {
               className="fixed inset-0 bg-black/80 backdrop-blur-md"
             />
             <motion.div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="issue-report-modal-title"
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.95 }}
@@ -1851,12 +1918,13 @@ function ClassView() {
               <div className="flex items-center justify-between border-b border-border pb-3">
                 <div className="flex items-center gap-2">
                   <AlertTriangle className="w-4 h-4 text-warning" />
-                  <h3 className="font-heading font-bold text-base text-text-primary">
+                  <h3 id="issue-report-modal-title" className="font-heading font-bold text-base text-text-primary">
                     Report Video Issue
                   </h3>
                 </div>
                 <button
                   type="button"
+                  aria-label="Close issue report modal"
                   onClick={() => setIssueModalOpen(false)}
                   className="w-7 h-7 flex items-center justify-center rounded-lg text-text-muted hover:text-text-primary"
                 >

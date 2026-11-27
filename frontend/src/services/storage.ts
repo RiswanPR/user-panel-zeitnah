@@ -91,10 +91,16 @@ class StorageService {
 
     if (this.isBrowser) {
       try {
+        // Security: never retain refresh tokens in web localStorage (rely on HttpOnly cookies on web)
+        if (!this.isNative) {
+          window.localStorage.removeItem(STORAGE_KEYS.REFRESH_TOKEN);
+        }
+
         // Pre-populate memory cache from available storage
         for (let i = 0; i < window.localStorage.length; i++) {
           const key = window.localStorage.key(i);
           if (key) {
+            if (!this.isNative && key === STORAGE_KEYS.REFRESH_TOKEN) continue;
             const val = window.localStorage.getItem(key);
             if (val !== null) memoryCache.set(key, val);
           }
@@ -104,6 +110,9 @@ class StorageService {
         window.addEventListener('storage', (event: StorageEvent) => {
           if (!event.key) {
             memoryCache.clear();
+            return;
+          }
+          if (!this.isNative && event.key === STORAGE_KEYS.REFRESH_TOKEN) {
             return;
           }
           if (event.newValue === null) {
@@ -203,12 +212,36 @@ class StorageService {
     this.removeItem(STORAGE_KEYS.TOKEN);
   }
 
+  public isNativeApp(): boolean {
+    return this.isNative;
+  }
+
   public getRefreshToken(): string | null {
-    return this.getItem(STORAGE_KEYS.REFRESH_TOKEN);
+    if (!this.isNative) {
+      // On web, refresh tokens live exclusively in HttpOnly cookies
+      return null;
+    }
+    return memoryCache.get(STORAGE_KEYS.REFRESH_TOKEN) || null;
   }
 
   public setRefreshToken(token: string): void {
-    this.setItem(STORAGE_KEYS.REFRESH_TOKEN, token);
+    if (!this.isNative) {
+      // On web, ensure refresh tokens are never persisted to localStorage
+      memoryCache.delete(STORAGE_KEYS.REFRESH_TOKEN);
+      if (this.isBrowser) {
+        try {
+          window.localStorage.removeItem(STORAGE_KEYS.REFRESH_TOKEN);
+        } catch {
+          // Ignore storage error
+        }
+      }
+      return;
+    }
+
+    memoryCache.set(STORAGE_KEYS.REFRESH_TOKEN, token);
+    Preferences.set({ key: STORAGE_KEYS.REFRESH_TOKEN, value: token }).catch((e) => {
+      console.warn(`[StorageService] Failed to set ${STORAGE_KEYS.REFRESH_TOKEN} in Preferences:`, e);
+    });
   }
 
   public removeRefreshToken(): void {

@@ -25,7 +25,7 @@ function ProtectedRoute({ children, allowedRoles, redirectTo = "/jobs" }) {
               className="w-full h-full object-cover"
             />
           </div>
-          <span className="font-heading font-black text-lg tracking-widest uppercase text-white">Zeitnah</span>
+          <span className="font-heading font-black text-lg tracking-widest uppercase text-text-primary">Zeitnah</span>
         </div>
 
         {/* Premium spinner */}

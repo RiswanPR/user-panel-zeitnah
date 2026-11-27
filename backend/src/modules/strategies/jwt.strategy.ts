@@ -9,6 +9,7 @@ import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 
 import { AuthenticatedUser } from '../auth/auth.service';
+import { resolveJwtSecrets } from '../auth/jwt-secrets.util';
 import { User, UserDocument } from '../../modules/auth/schemas/user.schema';
 import { normalizeCanonicalPrimaryRole } from '../../common/utils/role-normalization.util';
 
@@ -17,6 +18,7 @@ type JwtPayload = {
   primaryRole?: string;
   role?: string;
   deviceId: string;
+  tokenType?: string;
 };
 
 @Injectable()
@@ -27,6 +29,8 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     @InjectModel(User.name)
     private userModel: Model<UserDocument>,
   ) {
+    const { accessSecret } = resolveJwtSecrets();
+
     super({
       jwtFromRequest: ExtractJwt.fromExtractors([
         ExtractJwt.fromAuthHeaderAsBearerToken(),
@@ -36,17 +40,29 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
           }
           return null;
         },
-        ExtractJwt.fromUrlQueryParameter('token'),
       ]),
 
       ignoreExpiration: false,
 
       // ENV JWT SECRET
-      secretOrKey: process.env.JWT_SECRET,
+      secretOrKey: accessSecret,
     });
   }
 
   async validate(payload: JwtPayload): Promise<AuthenticatedUser> {
+    if (payload?.tokenType && payload.tokenType !== 'access') {
+      this.logAuthEvent('INVALID_TOKEN_TYPE', {
+        userId: payload.userId,
+        deviceId: payload.deviceId,
+        tokenType: payload.tokenType,
+      });
+      throw new UnauthorizedException('Invalid access token');
+    }
+
+    if (!payload?.userId || !payload?.deviceId) {
+      throw new UnauthorizedException('Invalid token payload');
+    }
+
     // FIND USER
     const user = await this.userModel.findById(payload.userId);
 

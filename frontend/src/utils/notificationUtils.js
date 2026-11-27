@@ -297,6 +297,11 @@ export function resolveNotificationRoute(notif) {
     return { url: '/notifications', isExternal: false, isNavigable: false };
   }
 
+  // Reject unsafe schemes and protocol-relative external URLs
+  if (/^(?:javascript|vbscript|data):/i.test(rawUrl) || rawUrl.startsWith('//')) {
+    return { url: '/notifications', isExternal: false, isNavigable: false };
+  }
+
   // Check for external URLs (http / https)
   if (/^https?:\/\//i.test(rawUrl)) {
     return { url: rawUrl, isExternal: true, isNavigable: true };

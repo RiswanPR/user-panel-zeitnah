@@ -69,6 +69,20 @@ export function normalizeLesson(rawLesson, chapter = {}, activeClassId = null, c
 }
 
 /**
+ * Returns whether the learner currently holds active enrollment access for a course.
+ * Never infers purchase from cached learningProgress or when feeBlocked is true.
+ */
+export function isCoursePurchased(course, purchased = false) {
+  if (course?.feeBlocked) return false;
+  return Boolean(
+    purchased ||
+    course?.purchased === true ||
+    course?.isPurchased === true ||
+    course?.isEnrolled === true
+  );
+}
+
+/**
  * Normalizes full course curriculum into a unified authoritative model
  *
  * @param {object} params
@@ -88,13 +102,7 @@ export function normalizeCurriculum({
   activeClassProgress = null,
   purchased = false,
 }) {
-  const isEnrolled = Boolean(
-    purchased ||
-    course?.purchased ||
-    course?.isPurchased ||
-    course?.isEnrolled ||
-    course?.learningProgress?.completionPercent !== undefined
-  );
+  const isEnrolled = isCoursePurchased(course, purchased);
 
   const isRecording = String(course?.type || '').trim().toLowerCase() === 'recording';
 
@@ -111,8 +119,8 @@ export function normalizeCurriculum({
   const chaptersSource = Array.isArray(rawChapters) && rawChapters.length > 0
     ? rawChapters
     : Array.isArray(course?.chapters)
-    ? course.chapters
-    : [];
+      ? course.chapters
+      : [];
 
   let totalCourseClasses = 0;
   let completedCourseClasses = 0;
@@ -128,14 +136,14 @@ export function normalizeCurriculum({
     const rawClasses = Array.isArray(rawCh.classes) && rawCh.classes.length > 0
       ? rawCh.classes
       : Array.isArray(rawCh.lessons) && rawCh.lessons.length > 0
-      ? rawCh.lessons
-      : (Array.isArray(activeChapterClasses) && activeChapterClasses.length > 0 && (
+        ? rawCh.lessons
+        : (Array.isArray(activeChapterClasses) && activeChapterClasses.length > 0 && (
           rawCh.uniqueCode === chapterCode ||
           String(rawCh._id || '') === chapterCode ||
           activeChapterClasses.some((c) => String(c.chapterCode || c.chapterId || '') === chapterCode)
         ))
-      ? activeChapterClasses
-      : [];
+          ? activeChapterClasses
+          : [];
 
     let chCompletedCount = 0;
     let chWatchedCount = 0;

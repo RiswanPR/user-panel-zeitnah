@@ -1,6 +1,7 @@
 import {
   Injectable,
   BadRequestException,
+  ForbiddenException,
   NotFoundException,
   Logger,
   Optional,
@@ -175,16 +176,11 @@ export class AnnouncementsService {
     return 2;
   }
 
-  /**
-   * Get active platform & master announcements for current user
-   */
-  async getActivePlatformAnnouncements(userId: string, role = 'student') {
-    const userObjId = this.toObjectId(userId);
+  private async loadUserAudienceContext(userObjId: Types.ObjectId): Promise<{
+    enrolledCourseIds: string[];
+    userSpaceIds: Set<string>;
+  }> {
     const userIdStr = userObjId.toString();
-    const userRole = (role || 'student').toLowerCase();
-    const now = new Date();
-
-    // Fetch user enrolled course IDs
     const user = await this.userModel
       .findById(userObjId, {
         role: 1,
@@ -197,7 +193,6 @@ export class AnnouncementsService {
       .map((c: any) => String(c.courseId))
       .filter(Boolean);
 
-    // Preload user's learning spaces
     const userSpaceIds = new Set<string>();
     if (this.connection && this.connection.db) {
       try {
@@ -249,6 +244,46 @@ export class AnnouncementsService {
         this.logger.debug(`Space membership query note: ${dbErr?.message}`);
       }
     }
+
+    return { enrolledCourseIds, userSpaceIds };
+  }
+
+  private isAnnouncementCurrentlyActive(ann: any, now = new Date()): boolean {
+    const statusLower = String(ann?.status || '')
+      .trim()
+      .toLowerCase();
+    const isPublished = ann?.isPublished === true || statusLower === 'published';
+    if (!isPublished) {
+      return false;
+    }
+
+    if (ann?.startsAt && new Date(ann.startsAt) > now) {
+      return false;
+    }
+    if (ann?.publishedAt && new Date(ann.publishedAt) > now) {
+      return false;
+    }
+    if (ann?.scheduledAt && new Date(ann.scheduledAt) > now) {
+      return false;
+    }
+    if (ann?.expiresAt && new Date(ann.expiresAt) <= now) {
+      return false;
+    }
+
+    return true;
+  }
+
+  /**
+   * Get active platform & master announcements for current user
+   */
+  async getActivePlatformAnnouncements(userId: string, role = 'student') {
+    const userObjId = this.toObjectId(userId);
+    const userIdStr = userObjId.toString();
+    const userRole = (role || 'student').toLowerCase();
+    const now = new Date();
+
+    const { enrolledCourseIds, userSpaceIds } =
+      await this.loadUserAudienceContext(userObjId);
 
     const query: any = {
       $or: [
@@ -351,9 +386,13 @@ export class AnnouncementsService {
   }
 
   /**
-   * Retrieves single announcement by ID
+   * Retrieves single announcement by ID with published/active & audience visibility checks
    */
-  async getAnnouncementById(id: string): Promise<any> {
+  async getAnnouncementById(
+    id: string,
+    userId?: string,
+    role = 'student',
+  ): Promise<any> {
     if (!id || id === 'undefined' || id === 'null') {
       throw new BadRequestException({
         statusCode: 400,
@@ -410,6 +449,44 @@ export class AnnouncementsService {
         code: 'ANNOUNCEMENT_NOT_FOUND',
         message: 'Announcement not found',
       });
+    }
+
+    const normalizedRole = (role || 'student').toLowerCase();
+    const isAdmin =
+      normalizedRole === 'admin' || normalizedRole === 'superuser';
+
+    if (!isAdmin) {
+      if (!this.isAnnouncementCurrentlyActive(announcement)) {
+        throw new NotFoundException({
+          statusCode: 404,
+          code: 'ANNOUNCEMENT_NOT_FOUND',
+          message: 'Announcement not found',
+        });
+      }
+
+      if (!userId) {
+        throw new ForbiddenException(
+          'Authentication required to view this announcement',
+        );
+      }
+
+      const userObjId = this.toObjectId(userId);
+      const { enrolledCourseIds, userSpaceIds } =
+        await this.loadUserAudienceContext(userObjId);
+
+      const eligible = this.checkAudienceEligibility(
+        announcement,
+        userObjId,
+        normalizedRole,
+        enrolledCourseIds,
+        userSpaceIds,
+      );
+
+      if (!eligible) {
+        throw new ForbiddenException(
+          'You do not have access to this announcement',
+        );
+      }
     }
 
     return announcement;

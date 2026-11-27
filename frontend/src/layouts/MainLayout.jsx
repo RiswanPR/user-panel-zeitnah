@@ -96,6 +96,11 @@ export default function MainLayout({ children }) {
   // Suppress bottom nav inside immersive Reels viewer
   const isReelsActive = location.pathname.startsWith("/community/reels");
 
+  // Suppress global navbar & bottom nav inside dedicated Classroom Player routes
+  const isClassroomActive =
+    location.pathname.startsWith("/courses/class/") ||
+    location.pathname.startsWith("/course/");
+
   // Authoritative career item based on role (Manage Business for Recruiter/Founder, Jobs for others)
   const careerItem = getPrimaryCareerNavigation(user);
   const CareerIcon = careerItem.icon;
@@ -106,14 +111,16 @@ export default function MainLayout({ children }) {
       <PlatformAnnouncementBanner />
 
       {/* ── Sleek Top Navigation Bar (Courses First, Search, Notifications, Profile) ── */}
-      <MainNavbar
-        user={user}
-        profile={authoritativeProfile}
-        onRequestLogout={requestLogout || logout}
-        unreadMessagesCount={unreadMessagesCount}
-        unreadOpportunitiesCount={unreadOpportunitiesCount}
-        position={position}
-      />
+      {!isClassroomActive && (
+        <MainNavbar
+          user={user}
+          profile={authoritativeProfile}
+          onRequestLogout={requestLogout || logout}
+          unreadMessagesCount={unreadMessagesCount}
+          unreadOpportunitiesCount={unreadOpportunitiesCount}
+          position={position}
+        />
+      )}
 
       <div className="flex-1 flex flex-col relative">
         {/* Ambient subtle background glow */}
@@ -124,163 +131,152 @@ export default function MainLayout({ children }) {
           1. Courses  2. Network  3. Messages  4. Jobs  5. More
           Suppressed inside active mobile conversation
           ═══════════════════════════════════════════════ */}
-        {!isMessagesActiveConversation && !isReelsActive && (
+        {!isMessagesActiveConversation && !isReelsActive && !isClassroomActive && (
           <div className="fixed bottom-0 inset-x-0 z-40 md:hidden pb-[env(safe-area-inset-bottom,0px)] pointer-events-none">
             <div className="mx-3 mb-2.5 px-2 py-1.5 rounded-2xl bg-surface/95 border border-border backdrop-blur-2xl shadow-[0_-8px_32px_rgba(0,0,0,0.25)] pointer-events-auto">
-            <nav className="flex items-center justify-around" aria-label="Mobile Bottom Navigation">
-              {/* 1. Courses (First) */}
-              <Link
-                to="/courses"
-                data-tour="learning"
-                aria-current={isRouteActive("courses") ? "page" : undefined}
-                className="relative flex flex-col items-center justify-center py-1 px-3 min-h-[46px] min-w-[54px] rounded-xl transition-all focus-ring touch-manipulation"
-              >
-                {isRouteActive("courses") && (
-                  <motion.div
-                    layoutId={shouldReduceMotion ? undefined : "mobile-nav-active"}
-                    className="absolute inset-0 rounded-xl bg-brand-mint/12 border border-brand-mint/25"
-                    transition={{ type: "spring", stiffness: 400, damping: 28 }}
-                  />
-                )}
-                <BookOpen
-                  className={`w-5 h-5 relative z-10 transition-colors ${
-                    isRouteActive("courses") ? "text-brand-mint" : "text-text-muted"
-                  }`}
-                />
-                <span
-                  className={`text-[10px] mt-0.5 relative z-10 font-semibold tracking-tight ${
-                    isRouteActive("courses") ? "text-brand-mint" : "text-text-faint"
-                  }`}
+              <nav className="flex items-center justify-around" aria-label="Mobile Bottom Navigation">
+                {/* 1. Courses (First) */}
+                <Link
+                  to="/courses"
+                  data-tour="learning"
+                  aria-current={isRouteActive("courses") ? "page" : undefined}
+                  className="relative flex flex-col items-center justify-center py-1 px-3 min-h-[46px] min-w-[54px] rounded-xl transition-all focus-ring touch-manipulation"
                 >
-                  Courses
-                </span>
-              </Link>
-
-              {/* 2. Community */}
-              <Link
-                to="/community"
-                data-tour="community"
-                aria-current={isRouteActive("community") ? "page" : undefined}
-                className="relative flex flex-col items-center justify-center py-1 px-3 min-h-[46px] min-w-[54px] rounded-xl transition-all focus-ring touch-manipulation"
-              >
-                {isRouteActive("community") && (
-                  <motion.div
-                    layoutId={shouldReduceMotion ? undefined : "mobile-nav-active"}
-                    className="absolute inset-0 rounded-xl bg-brand-mint/12 border border-brand-mint/25"
-                    transition={{ type: "spring", stiffness: 400, damping: 28 }}
+                  {isRouteActive("courses") && (
+                    <motion.div
+                      layoutId={shouldReduceMotion ? undefined : "mobile-nav-active"}
+                      className="absolute inset-0 rounded-xl bg-brand-mint/12 border border-brand-mint/25"
+                      transition={{ type: "spring", stiffness: 400, damping: 28 }}
+                    />
+                  )}
+                  <BookOpen
+                    className={`w-5 h-5 relative z-10 transition-colors ${isRouteActive("courses") ? "text-brand-mint" : "text-text-muted"
+                      }`}
                   />
-                )}
-                <Globe
-                  className={`w-5 h-5 relative z-10 transition-colors ${
-                    isRouteActive("community") ? "text-brand-mint" : "text-text-muted"
-                  }`}
-                />
-                <span
-                  className={`text-[10px] mt-0.5 relative z-10 font-semibold tracking-tight ${
-                    isRouteActive("community") ? "text-brand-mint" : "text-text-faint"
-                  }`}
+                  <span
+                    className={`text-[10px] mt-0.5 relative z-10 font-semibold tracking-tight ${isRouteActive("courses") ? "text-brand-mint" : "text-text-faint"
+                      }`}
+                  >
+                    Courses
+                  </span>
+                </Link>
+
+                {/* 2. Community */}
+                <Link
+                  to="/community"
+                  data-tour="community"
+                  aria-current={isRouteActive("community") ? "page" : undefined}
+                  className="relative flex flex-col items-center justify-center py-1 px-3 min-h-[46px] min-w-[54px] rounded-xl transition-all focus-ring touch-manipulation"
                 >
-                  Community
-                </span>
-              </Link>
-
-              {/* 3. Network */}
-              <Link
-                to="/network"
-                data-tour="network"
-                aria-current={isRouteActive("network") ? "page" : undefined}
-                className="relative flex flex-col items-center justify-center py-1 px-3 min-h-[46px] min-w-[54px] rounded-xl transition-all focus-ring touch-manipulation"
-              >
-                {isRouteActive("network") && (
-                  <motion.div
-                    layoutId={shouldReduceMotion ? undefined : "mobile-nav-active"}
-                    className="absolute inset-0 rounded-xl bg-brand-mint/12 border border-brand-mint/25"
-                    transition={{ type: "spring", stiffness: 400, damping: 28 }}
+                  {isRouteActive("community") && (
+                    <motion.div
+                      layoutId={shouldReduceMotion ? undefined : "mobile-nav-active"}
+                      className="absolute inset-0 rounded-xl bg-brand-mint/12 border border-brand-mint/25"
+                      transition={{ type: "spring", stiffness: 400, damping: 28 }}
+                    />
+                  )}
+                  <Globe
+                    className={`w-5 h-5 relative z-10 transition-colors ${isRouteActive("community") ? "text-brand-mint" : "text-text-muted"
+                      }`}
                   />
-                )}
-                <Compass
-                  className={`w-5 h-5 relative z-10 transition-colors ${
-                    isRouteActive("network") ? "text-brand-mint" : "text-text-muted"
-                  }`}
-                />
-                <span
-                  className={`text-[10px] mt-0.5 relative z-10 font-semibold tracking-tight ${
-                    isRouteActive("network") ? "text-brand-mint" : "text-text-faint"
-                  }`}
+                  <span
+                    className={`text-[10px] mt-0.5 relative z-10 font-semibold tracking-tight ${isRouteActive("community") ? "text-brand-mint" : "text-text-faint"
+                      }`}
+                  >
+                    Community
+                  </span>
+                </Link>
+
+                {/* 3. Network */}
+                <Link
+                  to="/network"
+                  data-tour="network"
+                  aria-current={isRouteActive("network") ? "page" : undefined}
+                  className="relative flex flex-col items-center justify-center py-1 px-3 min-h-[46px] min-w-[54px] rounded-xl transition-all focus-ring touch-manipulation"
                 >
-                  Network
-                </span>
-              </Link>
-
-              {/* 4. Role-Aware Career Item (Manage Business for Recruiter/Founder, Jobs for others) */}
-              <Link
-                to={careerItem.path}
-                data-tour="opportunities"
-                aria-current={isRouteActive(careerItem.key) ? "page" : undefined}
-                className="relative flex flex-col items-center justify-center py-1 px-3 min-h-[46px] min-w-[54px] rounded-xl transition-all focus-ring touch-manipulation"
-              >
-                {isRouteActive(careerItem.key) && (
-                  <motion.div
-                    layoutId={shouldReduceMotion ? undefined : "mobile-nav-active"}
-                    className="absolute inset-0 rounded-xl bg-brand-mint/12 border border-brand-mint/25"
-                    transition={{ type: "spring", stiffness: 400, damping: 28 }}
+                  {isRouteActive("network") && (
+                    <motion.div
+                      layoutId={shouldReduceMotion ? undefined : "mobile-nav-active"}
+                      className="absolute inset-0 rounded-xl bg-brand-mint/12 border border-brand-mint/25"
+                      transition={{ type: "spring", stiffness: 400, damping: 28 }}
+                    />
+                  )}
+                  <Compass
+                    className={`w-5 h-5 relative z-10 transition-colors ${isRouteActive("network") ? "text-brand-mint" : "text-text-muted"
+                      }`}
                   />
-                )}
-                <CareerIcon
-                  className={`w-5 h-5 relative z-10 transition-colors ${
-                    isRouteActive(careerItem.key) ? "text-brand-mint" : "text-text-muted"
-                  }`}
-                  aria-hidden="true"
-                />
-                <span
-                  className={`text-[10px] mt-0.5 relative z-10 font-semibold tracking-tight ${
-                    isRouteActive(careerItem.key) ? "text-brand-mint" : "text-text-faint"
-                  }`}
+                  <span
+                    className={`text-[10px] mt-0.5 relative z-10 font-semibold tracking-tight ${isRouteActive("network") ? "text-brand-mint" : "text-text-faint"
+                      }`}
+                  >
+                    Network
+                  </span>
+                </Link>
+
+                {/* 4. Role-Aware Career Item (Manage Business for Recruiter/Founder, Jobs for others) */}
+                <Link
+                  to={careerItem.path}
+                  data-tour="opportunities"
+                  aria-current={isRouteActive(careerItem.key) ? "page" : undefined}
+                  className="relative flex flex-col items-center justify-center py-1 px-3 min-h-[46px] min-w-[54px] rounded-xl transition-all focus-ring touch-manipulation"
                 >
-                  {careerItem.mobileLabel || careerItem.label}
-                </span>
-              </Link>
-
-              {/* 5. More (Opens Mobile Drawer) */}
-              <button
-                type="button"
-                onClick={() => setIsMobileMoreOpen(true)}
-                aria-expanded={isMobileMoreOpen}
-                aria-haspopup="dialog"
-                aria-label="More navigation options"
-                className={`relative flex flex-col items-center justify-center py-1 px-3 min-h-[46px] min-w-[54px] rounded-xl transition-all focus-ring touch-manipulation cursor-pointer ${
-                  isMobileMoreOpen || isMoreRouteActive ? "text-brand-mint font-semibold" : "text-text-muted"
-                }`}
-              >
-                {(isMobileMoreOpen || isMoreRouteActive) && (
-                  <motion.div
-                    layoutId={shouldReduceMotion ? undefined : "mobile-nav-active"}
-                    className="absolute inset-0 rounded-xl bg-brand-mint/12 border border-brand-mint/25"
-                    transition={{ type: "spring", stiffness: 400, damping: 28 }}
-                  />
-                )}
-                <div className="relative z-10">
-                  <MoreHorizontal
-                    className={`w-5 h-5 transition-colors ${
-                      isMobileMoreOpen || isMoreRouteActive ? "text-brand-mint" : "text-text-muted"
-                    }`}
+                  {isRouteActive(careerItem.key) && (
+                    <motion.div
+                      layoutId={shouldReduceMotion ? undefined : "mobile-nav-active"}
+                      className="absolute inset-0 rounded-xl bg-brand-mint/12 border border-brand-mint/25"
+                      transition={{ type: "spring", stiffness: 400, damping: 28 }}
+                    />
+                  )}
+                  <CareerIcon
+                    className={`w-5 h-5 relative z-10 transition-colors ${isRouteActive(careerItem.key) ? "text-brand-mint" : "text-text-muted"
+                      }`}
                     aria-hidden="true"
                   />
-                  {(unreadOpportunitiesCount > 0 || unreadNotifCount > 0) && (
-                    <span className="absolute -top-1 -right-1.5 w-2 h-2 rounded-full bg-brand-mint shadow-sm" />
-                  )}
-                </div>
-                <span
-                  className={`text-[10px] mt-0.5 relative z-10 font-semibold tracking-tight ${
-                    isMobileMoreOpen || isMoreRouteActive ? "text-brand-mint" : "text-text-faint"
-                  }`}
+                  <span
+                    className={`text-[10px] mt-0.5 relative z-10 font-semibold tracking-tight ${isRouteActive(careerItem.key) ? "text-brand-mint" : "text-text-faint"
+                      }`}
+                  >
+                    {careerItem.mobileLabel || careerItem.label}
+                  </span>
+                </Link>
+
+                {/* 5. More (Opens Mobile Drawer) */}
+                <button
+                  type="button"
+                  onClick={() => setIsMobileMoreOpen(true)}
+                  aria-expanded={isMobileMoreOpen}
+                  aria-haspopup="dialog"
+                  aria-label="More navigation options"
+                  className={`relative flex flex-col items-center justify-center py-1 px-3 min-h-[46px] min-w-[54px] rounded-xl transition-all focus-ring touch-manipulation cursor-pointer ${isMobileMoreOpen || isMoreRouteActive ? "text-brand-mint font-semibold" : "text-text-muted"
+                    }`}
                 >
-                  More
-                </span>
-              </button>
-            </nav>
+                  {(isMobileMoreOpen || isMoreRouteActive) && (
+                    <motion.div
+                      layoutId={shouldReduceMotion ? undefined : "mobile-nav-active"}
+                      className="absolute inset-0 rounded-xl bg-brand-mint/12 border border-brand-mint/25"
+                      transition={{ type: "spring", stiffness: 400, damping: 28 }}
+                    />
+                  )}
+                  <div className="relative z-10">
+                    <MoreHorizontal
+                      className={`w-5 h-5 transition-colors ${isMobileMoreOpen || isMoreRouteActive ? "text-brand-mint" : "text-text-muted"
+                        }`}
+                      aria-hidden="true"
+                    />
+                    {(unreadOpportunitiesCount > 0 || unreadNotifCount > 0) && (
+                      <span className="absolute -top-1 -right-1.5 w-2 h-2 rounded-full bg-brand-mint shadow-sm" />
+                    )}
+                  </div>
+                  <span
+                    className={`text-[10px] mt-0.5 relative z-10 font-semibold tracking-tight ${isMobileMoreOpen || isMoreRouteActive ? "text-brand-mint" : "text-text-faint"
+                      }`}
+                  >
+                    More
+                  </span>
+                </button>
+              </nav>
+            </div>
           </div>
-        </div>
         )}
 
         {/* ═══════════════════════════════════════════════
@@ -288,25 +284,26 @@ export default function MainLayout({ children }) {
           Adaptive full-height for active messaging conversations & immersive reels
           ═══════════════════════════════════════════════ */}
         <main
-          className={`flex-1 min-w-0 relative z-10 ${
-            isMessagesActiveConversation || isReelsActive
-              ? 'pb-0'
-              : location.pathname.startsWith('/messages')
+          className={`flex-1 min-w-0 relative z-10 ${isMessagesActiveConversation || isReelsActive || isClassroomActive
+            ? 'pb-0'
+            : location.pathname.startsWith('/messages')
               ? 'pb-[calc(5.5rem+env(safe-area-inset-bottom,0px))] md:pb-0'
               : 'pb-[calc(7.5rem+env(safe-area-inset-bottom,0px))] md:pb-6'
-          }`}
+            }`}
         >
           <div
             className={
-              isReelsActive
+              isReelsActive || isClassroomActive
                 ? 'w-full h-full p-0 max-w-none'
                 : location.pathname.startsWith('/messages')
-                ? 'w-full h-full'
-                : 'max-w-[1536px] mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-7'
+                  ? 'w-full h-full'
+                  : 'max-w-[1536px] mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-7'
             }
           >
             <FeatureErrorBoundary featureName="Page Content">
               {isReelsActive ? (
+                children || <Outlet />
+              ) : isClassroomActive ? (
                 children || <Outlet />
               ) : (
                 <PageTransition key={location.pathname}>

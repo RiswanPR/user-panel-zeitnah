@@ -26,11 +26,18 @@ export function getUploadUrl(path) {
     return null;
   }
 
+  if (/^(?:javascript|vbscript|data):/i.test(trimmed) || trimmed.startsWith("//")) {
+    return null;
+  }
+
   if (/^https?:\/\//i.test(trimmed)) {
     return trimmed;
   }
 
   const cleaned = trimmed.replace(/^\/?uploads\/?/i, "").replace(/^\/+/, "");
+  if (!cleaned) {
+    return null;
+  }
   return `${uploadBaseUrl}/uploads/${cleaned}`;
 }
 

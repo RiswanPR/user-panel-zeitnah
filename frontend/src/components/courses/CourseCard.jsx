@@ -31,10 +31,10 @@ const CourseCard = memo(function CourseCard({ course }) {
     Math.max(0, Math.round(course.learningProgress?.completionPercent ?? 0))
   );
   const purchased =
-    !!course.learningProgress ||
-    !!course.purchased ||
-    !!course.isPurchased ||
-    !!course.isEnrolled;
+    !course.feeBlocked &&
+    (!!course.purchased ||
+      !!course.isPurchased ||
+      !!course.isEnrolled);
   const completed = purchased && progress >= 100;
   const chapterCount = course.chapters?.length ?? 0;
 

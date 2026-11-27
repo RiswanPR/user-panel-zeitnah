@@ -8,7 +8,7 @@ import { AnnouncementsService } from './announcements.service';
 @UseGuards(JwtAuthGuard)
 @Controller('announcements')
 export class AnnouncementsController {
-  constructor(private readonly announcementsService: AnnouncementsService) {}
+  constructor(private readonly announcementsService: AnnouncementsService) { }
 
   private getUserId(req: any): string {
     return req.user?.userId || req.user?._id || req.user?.id || req.user?.sub;
@@ -38,8 +38,12 @@ export class AnnouncementsController {
 
   @Get(':id')
   @ApiOperation({ summary: 'Get announcement by ID' })
-  async getAnnouncementById(@Param('id') id: string) {
-    return this.announcementsService.getAnnouncementById(id);
+  async getAnnouncementById(@Req() req, @Param('id') id: string) {
+    return this.announcementsService.getAnnouncementById(
+      id,
+      this.getUserId(req),
+      this.getUserRole(req),
+    );
   }
 
   @Post('platform/:id/dismiss')

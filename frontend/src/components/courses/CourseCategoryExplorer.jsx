@@ -34,10 +34,8 @@ const CourseCategoryExplorer = memo(function CourseCategoryExplorer({
     ).length;
     const enrolledCount = courses.filter(
       (c) =>
-        !!c.learningProgress ||
-        !!c.purchased ||
-        !!c.isPurchased ||
-        !!c.isEnrolled
+        !c.feeBlocked &&
+        (!!c.purchased || !!c.isPurchased || !!c.isEnrolled)
     ).length;
 
     return [

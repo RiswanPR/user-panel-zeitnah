@@ -152,13 +152,18 @@ function VerifyOtp() {
     setSuccess("Identity verified. Opening your learning space…");
 
     let returnUrl = "/courses";
+    const isSafeInternalRedirect = (path) =>
+      typeof path === "string" && path.startsWith("/") && !path.startsWith("//");
     try {
       const stored = sessionStorage.getItem("zeitnah_auth_redirect");
-      if (stored && stored.startsWith("/")) {
+      if (isSafeInternalRedirect(stored)) {
         returnUrl = stored;
         sessionStorage.removeItem("zeitnah_auth_redirect");
       } else if (location.state?.from?.pathname) {
-        returnUrl = `${location.state.from.pathname}${location.state.from.search || ""}`;
+        const candidate = `${location.state.from.pathname}${location.state.from.search || ""}`;
+        if (isSafeInternalRedirect(candidate)) {
+          returnUrl = candidate;
+        }
       }
     } catch {
       // Fallback
@@ -355,8 +360,8 @@ function VerifyOtp() {
       <main className="relative z-10 flex min-h-screen w-full items-center justify-center px-5 py-8 sm:px-8">
         <div
           className={`w-full max-w-[980px] transition-all duration-1000 ${pageReady
-              ? "translate-y-0 opacity-100"
-              : "translate-y-4 opacity-0"
+            ? "translate-y-0 opacity-100"
+            : "translate-y-4 opacity-0"
             }`}
         >
           {/* Desktop top bar */}
@@ -478,10 +483,10 @@ function VerifyOtp() {
                           <div className="relative flex flex-col items-center">
                             <div
                               className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full border text-[9px] font-black ${item.done
-                                  ? "border-[#9fd5b2]/20 bg-[#9fd5b2]/10 text-[#9fd5b2]"
-                                  : item.active
-                                    ? "border-[#f6ed4a]/30 bg-[#f6ed4a]/10 text-[#f6ed4a]"
-                                    : "border-white/[0.08] bg-white/[0.025] text-white/22"
+                                ? "border-[#9fd5b2]/20 bg-[#9fd5b2]/10 text-[#9fd5b2]"
+                                : item.active
+                                  ? "border-[#f6ed4a]/30 bg-[#f6ed4a]/10 text-[#f6ed4a]"
+                                  : "border-white/[0.08] bg-white/[0.025] text-white/22"
                                 }`}
                             >
                               {item.done ? (
@@ -645,10 +650,10 @@ function VerifyOtp() {
 
                     <div
                       className={`relative rounded-[24px] border p-3 sm:p-4 ${error
-                          ? "border-red-400/20 bg-red-400/[0.025]"
-                          : isComplete
-                            ? "border-[#9fd5b2]/18 bg-[#9fd5b2]/[0.025]"
-                            : "border-white/[0.07] bg-white/[0.018]"
+                        ? "border-red-400/20 bg-red-400/[0.025]"
+                        : isComplete
+                          ? "border-[#9fd5b2]/18 bg-[#9fd5b2]/[0.025]"
+                          : "border-white/[0.07] bg-white/[0.018]"
                         }`}
                     >
                       <div className="pointer-events-none absolute inset-x-6 top-0 h-px bg-gradient-to-r from-transparent via-white/[0.11] to-transparent" />
@@ -681,12 +686,12 @@ function VerifyOtp() {
                               onFocus={() => setFocusedIndex(i)}
                               onBlur={() => setFocusedIndex(-1)}
                               className={`h-[64px] w-full rounded-[16px] border bg-white/[0.025] text-center font-mono text-xl font-black outline-none transition-all duration-300 sm:h-[72px] sm:rounded-[18px] sm:text-2xl ${error
-                                  ? "border-red-400/25 text-red-100"
-                                  : focusedIndex === i
-                                    ? "border-[#9fd5b2]/45 bg-[#9fd5b2]/[0.055] text-white shadow-[0_0_0_4px_rgba(159,213,178,0.035),0_12px_35px_rgba(0,0,0,0.13)]"
-                                    : digit
-                                      ? "border-[#9fd5b2]/20 bg-[#9fd5b2]/[0.04] text-white"
-                                      : "border-white/[0.07] text-white"
+                                ? "border-red-400/25 text-red-100"
+                                : focusedIndex === i
+                                  ? "border-[#9fd5b2]/45 bg-[#9fd5b2]/[0.055] text-white shadow-[0_0_0_4px_rgba(159,213,178,0.035),0_12px_35px_rgba(0,0,0,0.13)]"
+                                  : digit
+                                    ? "border-[#9fd5b2]/20 bg-[#9fd5b2]/[0.04] text-white"
+                                    : "border-white/[0.07] text-white"
                                 }`}
                             />
 

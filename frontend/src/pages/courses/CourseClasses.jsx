@@ -22,17 +22,37 @@ function CourseClasses() {
   const [data, setData] = useState(null);
   const [showPopup, setShowPopup] = useState(false);
 
+  const [errorState, setErrorState] = useState(null);
+  const [reloadNonce, setReloadNonce] = useState(0);
+
   useEffect(() => {
     let mounted = true;
     const loadClasses = async () => {
       try {
         setLoading(true);
+        setErrorState(null);
         const res = await api.get(
           `/courses/${courseId}/chapters/${chapterCode}/classes`
         );
         if (mounted) setData(res.data);
       } catch (error) {
         console.error("Failed to load chapter classes:", error);
+        if (mounted) {
+          const status = error?.response?.status;
+          const resData = error?.response?.data || {};
+          setErrorState({
+            status,
+            feeBlocked: Boolean(resData.feeBlocked),
+            message:
+              resData.accessReason ||
+              resData.message ||
+              (status === 404
+                ? "This chapter or course could not be found."
+                : status === 403
+                  ? "Course enrollment or fee settlement is required to access this chapter."
+                  : "Unable to load chapter lessons right now."),
+          });
+        }
       } finally {
         if (mounted) setLoading(false);
       }
@@ -41,7 +61,7 @@ function CourseClasses() {
     return () => {
       mounted = false;
     };
-  }, [chapterCode, courseId]);
+  }, [chapterCode, courseId, reloadNonce]);
 
   // Close popup on Escape
   useEffect(() => {
@@ -118,19 +138,44 @@ function CourseClasses() {
   }
 
   if (!data || !data.chapter) {
+    const isForbidden = errorState?.status === 403;
+    const isNotFound = errorState?.status === 404;
     return (
       <div className="flex min-h-[60vh] flex-col items-center justify-center text-center max-w-md mx-auto space-y-4">
+        <div className="w-12 h-12 rounded-2xl bg-surface-elevated border border-border flex items-center justify-center text-warning">
+          <Lock className="w-5 h-5" />
+        </div>
+        <h2 className="font-heading font-bold text-lg text-text-primary">
+          {isForbidden
+            ? errorState?.feeBlocked
+              ? "Course Access On Hold"
+              : "Enrollment Required"
+            : isNotFound
+              ? "Chapter Not Found"
+              : "Unable to Load Lessons"}
+        </h2>
         <p className="text-text-muted text-sm font-medium">
-          Unable to load chapter lessons right now.
+          {errorState?.message || "Unable to load chapter lessons right now."}
         </p>
-        <button
-          type="button"
-          onClick={() => navigate(`/courses/${courseId}/chapters`)}
-          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-surface-elevated border border-border text-xs font-semibold text-text-primary hover:bg-surface-card transition-all cursor-pointer min-h-[44px]"
-        >
-          <ArrowLeft className="w-3.5 h-3.5" />
-          Back to Chapters
-        </button>
+        <div className="flex items-center gap-3">
+          {!isForbidden && !isNotFound && (
+            <button
+              type="button"
+              onClick={() => setReloadNonce((n) => n + 1)}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-brand-mint text-bg-base text-xs font-bold uppercase tracking-wider hover:bg-brand-mint/90 transition-all cursor-pointer min-h-[44px]"
+            >
+              Try Again
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => navigate(`/courses/${courseId}/chapters`)}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-surface-elevated border border-border text-xs font-semibold text-text-primary hover:bg-surface-card transition-all cursor-pointer min-h-[44px]"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            Back to Chapters
+          </button>
+        </div>
       </div>
     );
   }
@@ -175,11 +220,10 @@ function CourseClasses() {
               MODULE {String(chapter?.order || chapterCode || "01").replace(/\D/g, "") || "01"}
             </span>
             <span
-              className={`rounded-md border px-2.5 py-1 text-[10px] font-mono font-bold uppercase tracking-wider ${
-                purchased
-                  ? "border-success/20 bg-success/10 text-success"
-                  : "border-warning/20 bg-warning/8 text-warning"
-              }`}
+              className={`rounded-md border px-2.5 py-1 text-[10px] font-mono font-bold uppercase tracking-wider ${purchased
+                ? "border-success/20 bg-success/10 text-success"
+                : "border-warning/20 bg-warning/8 text-warning"
+                }`}
             >
               {purchased ? "Enrolled Access" : "Preview Mode"}
             </span>
@@ -232,11 +276,10 @@ function CourseClasses() {
               </div>
               <div className="h-2 w-full overflow-hidden rounded-full bg-surface-card border border-border/40">
                 <div
-                  className={`h-full rounded-full transition-all duration-700 ${
-                    stats.progressPercent >= 100
-                      ? "bg-success"
-                      : "bg-gradient-to-r from-brand-mint to-brand-yellow"
-                  }`}
+                  className={`h-full rounded-full transition-all duration-700 ${stats.progressPercent >= 100
+                    ? "bg-success"
+                    : "bg-gradient-to-r from-brand-mint to-brand-yellow"
+                    }`}
                   style={{ width: `${stats.progressPercent}%` }}
                 />
               </div>
@@ -259,8 +302,8 @@ function CourseClasses() {
                   {stats.completedClasses >= stats.totalClasses
                     ? "Review First Lesson"
                     : stats.completedClasses > 0
-                    ? `Continue: ${stats.resumeClass.title}`
-                    : "Start Chapter"}
+                      ? `Continue: ${stats.resumeClass.title}`
+                      : "Start Chapter"}
                 </span>
               </button>
             </div>
@@ -341,7 +384,7 @@ function CourseClasses() {
                 <button
                   type="button"
                   onClick={() => navigate(`/courses/${courseId}/chapters`)}
-                  className="flex-1 py-2.5 rounded-xl bg-brand-yellow text-bg-base text-xs font-bold uppercase tracking-wider hover:bg-brand-yellow/90 transition-all cursor-pointer min-h-[44px]"
+                  className="flex-1 py-2.5 rounded-xl bg-brand-yellow text-brand-navy text-xs font-bold uppercase tracking-wider hover:bg-brand-yellow/90 transition-all cursor-pointer min-h-[44px]"
                 >
                   Course Overview
                 </button>

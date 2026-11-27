@@ -12,6 +12,7 @@ import {
 } from '@nestjs/common';
 import { ErrorReportsService } from './error-reports.service';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { OptionalJwtAuthGuard } from '../../common/guards/optional-jwt-auth.guard';
 import type { Request } from 'express';
 import type { AuthenticatedUser } from '../auth/auth.service';
 
@@ -21,20 +22,14 @@ type AuthenticatedRequest = Request & {
 
 @Controller('error-reports')
 export class ErrorReportsController {
-  constructor(private readonly errorReportsService: ErrorReportsService) {}
+  constructor(private readonly errorReportsService: ErrorReportsService) { }
 
-  // Public endpoint (can be called by frontend without auth, but we try to attach user if token exists)
+  // Public endpoint (attaches verified userId only when JWT is cryptographically valid)
   @Post()
+  @UseGuards(OptionalJwtAuthGuard)
   create(@Req() req: Request, @Body() createErrorReportDto: any) {
-    // Attempt to extract userId if an auth header was optionally provided
-    let userId: string | undefined;
-    const authHeader = req.headers.authorization;
-    if (authHeader && authHeader.startsWith('Bearer ')) {
-      // In a real app we'd decode it safely. For now we let the service rely on the auth data in the payload.
-      // Or we can rely on the frontend sending the decoded userId in the payload.authentication.userId.
-      userId = createErrorReportDto?.authentication?.userId;
-      if (userId === 'Unknown') userId = undefined;
-    }
+    const authUser = (req as any)?.user;
+    const userId: string | undefined = authUser?.userId || authUser?.id;
 
     return this.errorReportsService.create(createErrorReportDto, userId);
   }

@@ -16,13 +16,18 @@ import { CoursesService } from './courses.service';
 import { GetCoursesDto } from './dto/get-courses.dto';
 import { UpdateClassProgressDto } from './dto/update-class-progress.dto';
 import { CreateCourseEnquiryDto } from './dto/create-course-enquiry.dto';
+import {
+  HeartbeatDto,
+  StartStreamDto,
+  StopStreamDto,
+} from './dto/stream-lifecycle.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 
 import { OptionalJwtAuthGuard } from '../../common/guards/optional-jwt-auth.guard';
 
 @Controller('courses')
 export class CoursesController {
-  constructor(private readonly coursesService: CoursesService) {}
+  constructor(private readonly coursesService: CoursesService) { }
 
   // =====================
   // GLOBAL SEARCH
@@ -214,13 +219,17 @@ export class CoursesController {
 
   @UseGuards(JwtAuthGuard)
   @Post('start-stream')
-  startStream(@Body() body: any, @Req() req: any) {
+  startStream(@Body() body: StartStreamDto, @Req() req: any) {
+    const userId = req?.user?.userId || req?.user?.id;
+    if (!userId) {
+      throw new UnauthorizedException('Authentication required');
+    }
     const ipAddress = req.ip || req.headers['x-forwarded-for'] || 'unknown';
     const userAgent = req.headers['user-agent'] || 'unknown';
     const deviceId = body?.deviceId || req.user?.deviceId;
 
     return this.coursesService.startStream(
-      req.user.userId,
+      userId,
       body.classId,
       deviceId,
       body.browserFingerprint,
@@ -237,38 +246,49 @@ export class CoursesController {
   @Post('heartbeat')
   heartbeat(
     @Body()
-    body: any,
+    body: HeartbeatDto,
 
     @Req()
     req: any,
   ) {
+    const userId = req?.user?.userId || req?.user?.id;
+    if (!userId) {
+      throw new UnauthorizedException('Authentication required');
+    }
     const deviceId = body?.deviceId || req.user?.deviceId;
-    return this.coursesService.heartbeat(
-      req.user.userId,
-      deviceId,
-      body?.classId,
-    );
+    return this.coursesService.heartbeat(userId, deviceId, body?.classId);
   }
 
   // =====================
   // STOP STREAM
-  // (No JwtAuthGuard — navigator.sendBeacon cannot send Authorization headers.
-  //  Validated via userId + deviceId matching an active stream record.)
+  // (OptionalJwtAuthGuard — navigator.sendBeacon cannot send Authorization headers,
+  //  so caller must either carry a valid auth cookie/token OR present a signed stopToken
+  //  issued by startStream for the same deviceId/classId.)
   // =====================
 
+  @UseGuards(OptionalJwtAuthGuard)
   @Post('stop-stream')
-  stopStream(
-    @Body()
-    body: any,
-  ) {
-    if (!body.deviceId || !body.userId) {
-      return { success: false, message: 'Missing deviceId or userId' };
+  stopStream(@Body() body: StopStreamDto, @Req() req: any) {
+    let userId: string | undefined = req?.user?.userId || req?.user?.id;
+
+    if (!userId && body?.stopToken) {
+      const verified = this.coursesService.verifyStopStreamToken(
+        body.stopToken,
+        body.deviceId,
+        body.classId,
+      );
+      if (verified) {
+        userId = verified.userId;
+      }
     }
-    return this.coursesService.stopStream(
-      body.userId,
-      body.deviceId,
-      body.classId,
-    );
+
+    if (!userId) {
+      throw new UnauthorizedException(
+        'Valid session or stream stop token required',
+      );
+    }
+
+    return this.coursesService.stopStream(userId, body.deviceId, body.classId);
   }
 
   // =====================

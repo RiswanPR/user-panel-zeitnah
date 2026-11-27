@@ -24,6 +24,7 @@ import { EmailService } from '../../common/email/email.service';
 import { ResendEmailProvider } from '../../common/email/resend-email.provider';
 import { isReservedDocumentationDomain } from '../../common/utils/email-validation.util';
 import { normalizeCanonicalPrimaryRole } from '../../common/utils/role-normalization.util';
+import { resolveJwtSecrets } from './jwt-secrets.util';
 import {
   generateOtpEmailHtml,
   generateOtpEmailText,
@@ -81,11 +82,14 @@ type RefreshTokenPayload = {
   primaryRole?: string;
   role?: string;
   deviceId: string;
+  tokenType?: string;
 };
 
 type IpApiResponse = {
+  success?: boolean;
   status?: string;
   city?: string;
+  region?: string;
   regionName?: string;
   country?: string;
 };
@@ -158,8 +162,8 @@ export class AuthService {
     return this.refreshTokenExpiresIn;
   }
 
-  private readonly refreshTokenSecret =
-    process.env.JWT_REFRESH_SECRET || process.env.JWT_SECRET;
+  private readonly accessTokenSecret: string;
+  private readonly refreshTokenSecret: string;
 
   constructor(
     @InjectModel(User.name)
@@ -171,7 +175,11 @@ export class AuthService {
     private notificationsService: NotificationsService,
     @Optional()
     private emailService?: EmailService,
-  ) {}
+  ) {
+    const secrets = resolveJwtSecrets();
+    this.accessTokenSecret = secrets.accessSecret;
+    this.refreshTokenSecret = secrets.refreshSecret;
+  }
 
   private getEmailService(): EmailService {
     if (!this.emailService) {
@@ -243,24 +251,21 @@ export class AuthService {
 
     try {
       const response = await axios.get<IpApiResponse>(
-        `http://ip-api.com/json/${encodeURIComponent(ip)}`,
+        `https://ipwho.is/${encodeURIComponent(ip)}`,
         {
           params: {
-            fields: 'status,message,country,regionName,city,query',
+            fields: 'success,city,region,country',
           },
           timeout: 2500,
         },
       );
 
-      if (response.data?.status !== 'success') {
+      const data = response.data;
+      if (!data || data.success === false || (data.status && data.status !== 'success')) {
         return '';
       }
 
-      return [
-        response.data.city,
-        response.data.regionName,
-        response.data.country,
-      ]
+      return [data.city, data.region || data.regionName, data.country]
         .filter(Boolean)
         .join(', ');
     } catch {
@@ -289,30 +294,67 @@ export class AuthService {
   }
 
   private resolveLoginMetadata(
-    data: Pick<LoginVerifyOtpDto | RegisterVerifyOtpDto, 'ip' | 'location'>,
+    _data: Pick<LoginVerifyOtpDto | RegisterVerifyOtpDto, 'ip' | 'location'>,
     requestIp: string,
   ): LoginRequestMetadata {
-    const clientIp = (data.ip || '').trim();
     const serverIp = (requestIp || '').trim();
-    const publicIpFromServer = !this.isPrivateOrLocalIp(serverIp)
-      ? serverIp
-      : '';
-    const publicIpFromClient = !this.isPrivateOrLocalIp(clientIp)
-      ? clientIp
-      : '';
-    const ip =
-      publicIpFromServer ||
-      publicIpFromClient ||
-      clientIp ||
-      serverIp ||
-      '127.0.0.1';
-
-    const location = this.normalizeLocation(data.location) || 'Unknown';
+    const ip = serverIp || '127.0.0.1';
 
     return {
       ip,
-      location,
+      location: 'Unknown',
     };
+  }
+
+  private async verifyUserOtpOrThrow(
+    user: UserDocument,
+    candidateOtp: string,
+  ): Promise<void> {
+    const MAX_OTP_ATTEMPTS = 5;
+
+    if (!user.otpExpiry || new Date() > user.otpExpiry) {
+      throw new UnauthorizedException('OTP expired');
+    }
+
+    if (!user.otp) {
+      throw new UnauthorizedException('OTP not found');
+    }
+
+    const currentAttempts = Number(user.otpAttempts || 0);
+    if (currentAttempts >= MAX_OTP_ATTEMPTS) {
+      await this.userModel.updateOne(
+        { _id: user._id },
+        { $set: { otp: null, otpExpiry: null, otpAttempts: 0 } },
+      );
+      throw new UnauthorizedException(
+        'Too many invalid OTP attempts. Please request a new OTP.',
+      );
+    }
+
+    const isOtpValid = await bcrypt.compare(candidateOtp, user.otp);
+    if (!isOtpValid) {
+      const nextAttempts = currentAttempts + 1;
+      user.otpAttempts = nextAttempts;
+
+      if (nextAttempts >= MAX_OTP_ATTEMPTS) {
+        user.otp = null;
+        user.otpExpiry = null;
+        user.otpAttempts = 0;
+        await this.userModel.updateOne(
+          { _id: user._id },
+          { $set: { otp: null, otpExpiry: null, otpAttempts: 0 } },
+        );
+        throw new UnauthorizedException(
+          'Too many invalid OTP attempts. Please request a new OTP.',
+        );
+      }
+
+      await this.userModel.updateOne(
+        { _id: user._id },
+        { $set: { otpAttempts: nextAttempts } },
+      );
+      throw new UnauthorizedException('Invalid OTP');
+    }
   }
 
   private enrichDeviceMetadataAsync(
@@ -461,7 +503,7 @@ export class AuthService {
       normalizeCanonicalPrimaryRole(rawRole) ||
       (user.role === 'admin' ? 'ADMIN' : 'STUDENT');
 
-    const payload = {
+    const basePayload = {
       userId: user._id.toString(),
 
       primaryRole: canonicalPrimaryRole,
@@ -471,15 +513,21 @@ export class AuthService {
       deviceId,
     };
 
-    const accessToken = this.jwtService.sign(payload, {
-      expiresIn: this.accessTokenExpiresIn,
-    });
+    const accessToken = this.jwtService.sign(
+      { ...basePayload, tokenType: 'access' },
+      {
+        secret: this.accessTokenSecret,
+        expiresIn: this.accessTokenExpiresIn,
+      },
+    );
 
-    const refreshToken = this.jwtService.sign(payload, {
-      secret: this.refreshTokenSecret,
-
-      expiresIn: this.refreshTokenExpiresIn,
-    });
+    const refreshToken = this.jwtService.sign(
+      { ...basePayload, tokenType: 'refresh' },
+      {
+        secret: this.refreshTokenSecret,
+        expiresIn: this.refreshTokenExpiresIn,
+      },
+    );
 
     const refreshTokenHash = await bcrypt.hash(refreshToken, 10);
 
@@ -557,6 +605,7 @@ export class AuthService {
       // Reuse unverified user record to avoid orphan reservations
       user.otp = hashedOtp;
       user.otpExpiry = otpExpiry;
+      user.otpAttempts = 0;
       user.name = data.name;
       if (
         !user.username ||
@@ -587,6 +636,7 @@ export class AuthService {
           $set: {
             otp: hashedOtp,
             otpExpiry,
+            otpAttempts: 0,
             name: data.name,
             username: user.username,
             usernameClaimed: user.usernameClaimed,
@@ -671,22 +721,8 @@ export class AuthService {
       throw new UnauthorizedException('Account blocked');
     }
 
-    // CHECK OTP EXPIRY
-    if (!user.otpExpiry || new Date() > user.otpExpiry) {
-      throw new UnauthorizedException('OTP expired');
-    }
-
-    // CHECK OTP EXISTS
-    if (!user.otp) {
-      throw new UnauthorizedException('OTP not found');
-    }
-
-    // VERIFY OTP
-    const isOtpValid = await bcrypt.compare(data.otp, user.otp);
-
-    if (!isOtpValid) {
-      throw new UnauthorizedException('Invalid OTP');
-    }
+    // VERIFY OTP WITH ATTEMPT LIMIT
+    await this.verifyUserOtpOrThrow(user, data.otp);
 
     // =========================
     // DEVICE LIMIT SYSTEM
@@ -756,6 +792,7 @@ export class AuthService {
     // CLEAR OTP
     user.otp = null;
     user.otpExpiry = null;
+    user.otpAttempts = 0;
     user.account_Status.isVerified = true;
 
     const device = user.devices.find(
@@ -780,6 +817,7 @@ export class AuthService {
         $set: {
           otp: null,
           otpExpiry: null,
+          otpAttempts: 0,
           'account_Status.isVerified': true,
           devices: user.devices,
           'account_Status.lastSeen': new Date(),
@@ -857,13 +895,13 @@ export class AuthService {
         primaryRole:
           normalizeCanonicalPrimaryRole(
             user.primaryRole ||
-              (user.role === 'teacher'
-                ? 'EDUCATOR'
-                : user.role === 'recruiter'
-                  ? 'RECRUITER'
-                  : user.role === 'admin'
-                    ? 'ADMIN'
-                    : 'STUDENT'),
+            (user.role === 'teacher'
+              ? 'EDUCATOR'
+              : user.role === 'recruiter'
+                ? 'RECRUITER'
+                : user.role === 'admin'
+                  ? 'ADMIN'
+                  : 'STUDENT'),
           ) || 'STUDENT',
 
         role: user.role,
@@ -914,7 +952,12 @@ export class AuthService {
     });
 
     if (!user) {
-      throw new UnauthorizedException('User not found');
+      this.logAuthEvent('LOGIN_OTP_REQUESTED_UNKNOWN_EMAIL', {
+        email: cleanEmail,
+      });
+      return {
+        message: 'OTP sent successfully',
+      };
     }
 
     if (this.isAppReviewAccount(cleanEmail)) {
@@ -1041,6 +1084,7 @@ export class AuthService {
     // Save OTP
     user.otp = hashedOtp;
     user.otpExpiry = otpExpiry;
+    user.otpAttempts = 0;
 
     await this.userModel.updateOne(
       { _id: user._id },
@@ -1048,6 +1092,7 @@ export class AuthService {
         $set: {
           otp: hashedOtp,
           otpExpiry,
+          otpAttempts: 0,
           username: user.username,
           usernameClaimed: user.usernameClaimed,
         },
@@ -1154,22 +1199,7 @@ export class AuthService {
         deviceId: data.deviceId,
       });
     } else {
-      // OTP Expiry
-      if (!user.otpExpiry || new Date() > user.otpExpiry) {
-        throw new UnauthorizedException('OTP expired');
-      }
-
-      // OTP Exists
-      if (!user.otp) {
-        throw new UnauthorizedException('OTP not found');
-      }
-
-      // Compare OTP
-      const isOtpValid = await bcrypt.compare(data.otp, user.otp);
-
-      if (!isOtpValid) {
-        throw new UnauthorizedException('Invalid OTP');
-      }
+      await this.verifyUserOtpOrThrow(user, data.otp);
     }
 
     // =========================
@@ -1184,13 +1214,13 @@ export class AuthService {
     const suspiciousLogin = isReview
       ? { isSuspicious: false, reasons: [] }
       : this.detectSuspiciousLogin(knownDevices, {
-          deviceId: data.deviceId,
-          deviceType: data.deviceType,
-          browser: data.browser,
-          os: data.os,
-          ip: requestIp,
-          location: loginLocation,
-        });
+        deviceId: data.deviceId,
+        deviceType: data.deviceType,
+        browser: data.browser,
+        os: data.os,
+        ip: requestIp,
+        location: loginLocation,
+      });
 
     const existingDevice = user.devices.find(
       (device) => device.deviceId === data.deviceId,
@@ -1358,6 +1388,7 @@ export class AuthService {
     // Clear OTP and persist state atomically
     user.otp = null;
     user.otpExpiry = null;
+    user.otpAttempts = 0;
 
     await this.userModel.updateOne(
       { _id: user._id },
@@ -1366,6 +1397,7 @@ export class AuthService {
           devices: user.devices,
           otp: null,
           otpExpiry: null,
+          otpAttempts: 0,
           'account_Status.lastSeen': new Date(),
         },
       },
@@ -1394,13 +1426,13 @@ export class AuthService {
 
       suspiciousLogin: suspiciousLogin.isSuspicious
         ? {
-            detected: true,
-            reasons: suspiciousLogin.reasons,
-          }
+          detected: true,
+          reasons: suspiciousLogin.reasons,
+        }
         : {
-            detected: false,
-            reasons: [],
-          },
+          detected: false,
+          reasons: [],
+        },
 
       user: {
         id: user._id,
@@ -1416,13 +1448,13 @@ export class AuthService {
         primaryRole:
           normalizeCanonicalPrimaryRole(
             user.primaryRole ||
-              (user.role === 'teacher'
-                ? 'EDUCATOR'
-                : user.role === 'recruiter'
-                  ? 'RECRUITER'
-                  : user.role === 'admin'
-                    ? 'ADMIN'
-                    : 'STUDENT'),
+            (user.role === 'teacher'
+              ? 'EDUCATOR'
+              : user.role === 'recruiter'
+                ? 'RECRUITER'
+                : user.role === 'admin'
+                  ? 'ADMIN'
+                  : 'STUDENT'),
           ) || (user.role === 'admin' ? 'ADMIN' : 'STUDENT'),
 
         role: user.role,
@@ -1440,6 +1472,22 @@ export class AuthService {
     } catch {
       this.logAuthEvent('REFRESH_TOKEN_INVALID', {
         reason: 'JWT verification failed',
+      });
+      throw new UnauthorizedException('Invalid refresh token');
+    }
+
+    if (payload.tokenType && payload.tokenType !== 'refresh') {
+      this.logAuthEvent('REFRESH_TOKEN_INVALID_TYPE', {
+        userId: payload.userId,
+        deviceId: payload.deviceId,
+        tokenType: payload.tokenType,
+      });
+      throw new UnauthorizedException('Invalid refresh token');
+    }
+
+    if (!payload?.userId || !payload?.deviceId) {
+      this.logAuthEvent('REFRESH_TOKEN_INVALID_PAYLOAD', {
+        reason: 'Missing userId or deviceId claim',
       });
       throw new UnauthorizedException('Invalid refresh token');
     }
@@ -1568,13 +1616,13 @@ export class AuthService {
         primaryRole:
           normalizeCanonicalPrimaryRole(
             user.primaryRole ||
-              (user.role === 'teacher'
-                ? 'EDUCATOR'
-                : user.role === 'recruiter'
-                  ? 'RECRUITER'
-                  : user.role === 'admin'
-                    ? 'ADMIN'
-                    : 'STUDENT'),
+            (user.role === 'teacher'
+              ? 'EDUCATOR'
+              : user.role === 'recruiter'
+                ? 'RECRUITER'
+                : user.role === 'admin'
+                  ? 'ADMIN'
+                  : 'STUDENT'),
           ) || (user.role === 'admin' ? 'ADMIN' : 'STUDENT'),
 
         role: user.role,

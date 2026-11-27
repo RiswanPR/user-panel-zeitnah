@@ -36,10 +36,8 @@ function sortRecordingCourses(courses) {
   return [...courses].sort((a, b) => {
     const progA = a.learningProgress?.completionPercent ?? -1;
     const progB = b.learningProgress?.completionPercent ?? -1;
-    const enrolledA =
-      !!a.learningProgress || !!a.purchased || !!a.isPurchased || !!a.isEnrolled;
-    const enrolledB =
-      !!b.learningProgress || !!b.purchased || !!b.isPurchased || !!b.isEnrolled;
+    const enrolledA = !a.feeBlocked && (!!a.purchased || !!a.isPurchased || !!a.isEnrolled);
+    const enrolledB = !b.feeBlocked && (!!b.purchased || !!b.isPurchased || !!b.isEnrolled);
 
     if (enrolledA && progA > 0 && !(enrolledB && progB > 0)) return -1;
     if (enrolledB && progB > 0 && !(enrolledA && progA > 0)) return 1;
@@ -94,16 +92,14 @@ function CourseSection({
         <div className="space-y-1">
           <div className="flex items-center gap-2">
             <span
-              className={`w-2 h-2 rounded-full ${
-                accentColor === "yellow" ? "bg-brand-yellow" : "bg-brand-mint"
-              }`}
+              className={`w-2 h-2 rounded-full ${accentColor === "yellow" ? "bg-brand-yellow" : "bg-brand-mint"
+                }`}
             />
             <span
-              className={`text-[10px] font-mono font-bold tracking-[0.2em] uppercase ${
-                accentColor === "yellow"
-                  ? "text-amber-800 dark:text-brand-yellow"
-                  : "text-brand-primary dark:text-brand-mint"
-              }`}
+              className={`text-[10px] font-mono font-bold tracking-[0.2em] uppercase ${accentColor === "yellow"
+                ? "text-amber-800 dark:text-brand-yellow"
+                : "text-brand-primary dark:text-brand-mint"
+                }`}
             >
               {accentColor === "yellow" ? "LIVE SYLLABUS" : "CURRICULUM MODULES"}
             </span>
@@ -123,11 +119,10 @@ function CourseSection({
         {headerRight && <div className="shrink-0">{headerRight}</div>}
         {/* Subtle accent hairline on active section */}
         <div
-          className={`absolute -bottom-px left-0 w-28 h-0.5 pointer-events-none ${
-            accentColor === "yellow"
-              ? "bg-gradient-to-r from-amber-500/80 to-transparent"
-              : "bg-gradient-to-r from-emerald-600/80 dark:from-brand-mint/80 to-transparent"
-          }`}
+          className={`absolute -bottom-px left-0 w-28 h-0.5 pointer-events-none ${accentColor === "yellow"
+            ? "bg-gradient-to-r from-amber-500/80 to-transparent"
+            : "bg-gradient-to-r from-emerald-600/80 dark:from-brand-mint/80 to-transparent"
+            }`}
         />
       </div>
       {children}
@@ -292,10 +287,8 @@ function Courses() {
     );
     const enrolled = courses.filter(
       (c) =>
-        !!c.learningProgress ||
-        !!c.purchased ||
-        !!c.isPurchased ||
-        !!c.isEnrolled
+        !c.feeBlocked &&
+        (!!c.purchased || !!c.isPurchased || !!c.isEnrolled)
     );
 
     return {

@@ -13,6 +13,7 @@ import { User, UserSchema } from './schemas/user.schema';
 
 import { JwtStrategy } from '../strategies/jwt.strategy';
 import type { StringValue } from 'ms';
+import { resolveJwtSecrets } from './jwt-secrets.util';
 
 import { UsernameModule } from '../profile/services/username.module';
 import { NotificationsModule } from '../notifications/notifications.module';
@@ -29,11 +30,16 @@ import { AwsModule } from '../../common/aws/aws.module';
 
     PassportModule,
 
-    JwtModule.register({
-      secret: process.env.JWT_SECRET,
-
-      signOptions: {
-        expiresIn: (process.env.JWT_ACCESS_EXPIRES_IN || '15m') as StringValue,
+    JwtModule.registerAsync({
+      useFactory: () => {
+        const { accessSecret } = resolveJwtSecrets();
+        return {
+          secret: accessSecret,
+          signOptions: {
+            expiresIn: (process.env.JWT_ACCESS_EXPIRES_IN ||
+              '15m') as StringValue,
+          },
+        };
       },
     }),
     LoginHistoryModule,

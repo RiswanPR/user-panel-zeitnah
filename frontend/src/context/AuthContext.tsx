@@ -88,8 +88,9 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
       try {
         let token = storage.getAccessToken();
 
-        // If access token is missing or expired, attempt refresh if refresh token exists
-        if ((!token || storage.isAccessTokenExpired()) && storage.getRefreshToken()) {
+        // If access token is missing or expired, attempt refresh via native token or web HttpOnly cookie
+        const hasWebSession = !storage.isNativeApp() && Boolean(storage.getSessionExpiresAt());
+        if ((!token || storage.isAccessTokenExpired()) && (storage.getRefreshToken() || hasWebSession)) {
           try {
             token = await getRefreshedToken();
           } catch {
@@ -131,7 +132,7 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
             setUser(null);
           }
           // Sync push token with backend if device is registered
-          nativeNotifications.registerForPushNotifications().catch(() => {});
+          nativeNotifications.registerForPushNotifications().catch(() => { });
         }
       } catch (error) {
         storage.clearAuth();
@@ -150,7 +151,7 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
 
     // Listen to unified logout events across the application
     const handleAuthLogout = () => {
-      nativeNotifications.removePushTokenFromBackend().catch(() => {});
+      nativeNotifications.removePushTokenFromBackend().catch(() => { });
       queryClient.clear();
       setUser(null);
     };
@@ -167,8 +168,8 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
   const logout = async () => {
     try {
       // Unregister push token while access token is still authenticated
-      await nativeNotifications.removePushTokenFromBackend().catch(() => {});
-      await api.post("/auth/logout").catch(() => {});
+      await nativeNotifications.removePushTokenFromBackend().catch(() => { });
+      await api.post("/auth/logout").catch(() => { });
     } catch {
       // Ignore background push token cleanup errors
     } finally {

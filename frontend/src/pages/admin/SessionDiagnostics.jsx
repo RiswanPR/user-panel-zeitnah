@@ -59,16 +59,19 @@ const SessionDiagnostics = () => {
   }, []);
 
   const handleManualRefresh = async () => {
-    if (!tokenData?.rawRefreshToken) return;
+    if (!tokenData?.rawRefreshToken && !tokenData?.sessionExpiresAt) return;
     try {
       setRefreshing(true);
-      const res = await api.post("/auth/refresh-token", { refreshToken: tokenData.rawRefreshToken });
+      const res = await api.post(
+        "/auth/refresh-token",
+        tokenData?.rawRefreshToken ? { refreshToken: tokenData.rawRefreshToken } : {},
+      );
       const newToken = res.data.token || res.data.accessToken;
-      
+
       if (newToken) await storage.setAccessToken(newToken);
       if (res.data.refreshToken) await storage.setRefreshToken(res.data.refreshToken);
       if (res.data.sessionExpiresAt) await storage.setSessionExpiresAt(res.data.sessionExpiresAt);
-      
+
       await loadData();
     } catch (err) {
       console.error("Refresh failed", err);
@@ -88,7 +91,7 @@ const SessionDiagnostics = () => {
     if (!targetDate) return "Unknown";
     const diff = targetDate.getTime() - now.getTime();
     if (diff <= 0) return "Expired";
-    
+
     const d = Math.floor(diff / (1000 * 60 * 60 * 24));
     const h = Math.floor((diff / (1000 * 60 * 60)) % 24);
     const m = Math.floor((diff / 1000 / 60) % 60);
@@ -99,7 +102,7 @@ const SessionDiagnostics = () => {
     if (h > 0) parts.push(`${h}h`);
     if (m > 0) parts.push(`${m}m`);
     parts.push(`${s}s`);
-    
+
     return parts.join(" ");
   };
 
@@ -126,21 +129,21 @@ const SessionDiagnostics = () => {
             <p className="text-text-muted text-sm mt-1">Real-time authentication & token monitoring</p>
           </div>
           <div className="flex gap-3">
-             <button 
-                onClick={handleManualRefresh}
-                disabled={refreshing || !tokenData?.refreshToken}
-                className="flex items-center gap-2 px-4 py-2 bg-brand-mint/10 text-brand-mint border border-brand-mint/20 rounded-lg hover:bg-brand-mint/20 transition-colors disabled:opacity-50"
-              >
-                {refreshing ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
-                Force Refresh
-             </button>
-             <button 
-                onClick={handleLogout}
-                className="flex items-center gap-2 px-4 py-2 bg-red-500/10 text-red-400 border border-red-500/20 rounded-lg hover:bg-red-500/20 transition-colors"
-              >
-                <LogOut className="w-4 h-4" />
-                Clear Session
-             </button>
+            <button
+              onClick={handleManualRefresh}
+              disabled={refreshing || !tokenData?.refreshToken}
+              className="flex items-center gap-2 px-4 py-2 bg-brand-mint/10 text-brand-mint border border-brand-mint/20 rounded-lg hover:bg-brand-mint/20 transition-colors disabled:opacity-50"
+            >
+              {refreshing ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
+              Force Refresh
+            </button>
+            <button
+              onClick={handleLogout}
+              className="flex items-center gap-2 px-4 py-2 bg-red-500/10 text-red-400 border border-red-500/20 rounded-lg hover:bg-red-500/20 transition-colors"
+            >
+              <LogOut className="w-4 h-4" />
+              Clear Session
+            </button>
           </div>
         </div>
 
@@ -149,7 +152,7 @@ const SessionDiagnostics = () => {
           <ShieldAlert className="w-5 h-5 text-blue-400 shrink-0 mt-0.5" />
           <div className="text-sm text-blue-100/80">
             <strong className="text-blue-300 block mb-1">Architecture Note (Storage)</strong>
-            Currently, refresh tokens are stored in <code className="bg-black/20 px-1 py-0.5 rounded text-blue-200">localStorage</code> to maintain compatibility with the existing architecture. 
+            Currently, refresh tokens are stored in <code className="bg-black/20 px-1 py-0.5 rounded text-blue-200">localStorage</code> to maintain compatibility with the existing architecture.
             For production-grade security against XSS, this should eventually be migrated to Secure, HttpOnly, SameSite cookies.
           </div>
         </div>
@@ -168,20 +171,20 @@ const SessionDiagnostics = () => {
                 </span>
               </div>
             </div>
-            
+
             <div className="space-y-4 mt-6">
               <div>
                 <div className="text-sm text-text-muted mb-1">Status</div>
                 <div className="font-medium">{tokenData?.token ? "Present in Storage" : "Missing"}</div>
               </div>
-              
+
               <div>
                 <div className="text-sm text-text-muted mb-1">Expires In</div>
                 <div className={`text-2xl font-mono font-bold tracking-tight ${isAccessValid ? 'text-text-primary' : 'text-red-400'}`}>
                   {formatCountdown(tokenData?.accessExpiresAt)}
                 </div>
               </div>
-              
+
               {tokenData?.accessExpiresAt && (
                 <div>
                   <div className="text-sm text-text-muted mb-1">Exact Expiry</div>
@@ -210,14 +213,14 @@ const SessionDiagnostics = () => {
                 <div className="text-sm text-text-muted mb-1">Status</div>
                 <div className="font-medium">{tokenData?.refreshToken ? "Present in Storage" : "Missing"}</div>
               </div>
-              
+
               <div>
                 <div className="text-sm text-text-muted mb-1">Session Valid For</div>
                 <div className={`text-2xl font-mono font-bold tracking-tight ${isSessionValid ? 'text-text-primary' : 'text-red-400'}`}>
                   {formatCountdown(tokenData?.sessionExpiresAt)}
                 </div>
               </div>
-              
+
               {tokenData?.sessionExpiresAt && (
                 <div>
                   <div className="text-sm text-text-muted mb-1">Exact Expiry</div>

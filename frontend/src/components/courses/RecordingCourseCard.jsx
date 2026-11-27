@@ -44,10 +44,10 @@ const RecordingCourseCard = memo(function RecordingCourseCard({ course }) {
     Math.max(0, Math.round(course.learningProgress?.completionPercent ?? 0))
   );
   const purchased =
-    !!course.learningProgress ||
-    !!course.purchased ||
-    !!course.isPurchased ||
-    !!course.isEnrolled;
+    !course.feeBlocked &&
+    (!!course.purchased ||
+      !!course.isPurchased ||
+      !!course.isEnrolled);
   const completed = purchased && progress >= 100;
   const chapterCount = course.chapters?.length ?? 0;
 
@@ -113,11 +113,10 @@ const RecordingCourseCard = memo(function RecordingCourseCard({ course }) {
             <CourseTypeBadge type={course.type} size="sm" prominent />
             {purchased && (
               <span
-                className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[9px] font-mono font-bold uppercase tracking-wider border backdrop-blur-md ${
-                  completed
-                    ? "border-brand-mint/30 bg-brand-mint/15 text-emerald-800 dark:text-brand-mint"
-                    : "border-amber-500/30 dark:border-brand-yellow/30 bg-amber-500/15 dark:bg-brand-yellow/15 text-amber-800 dark:text-brand-yellow"
-                }`}
+                className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[9px] font-mono font-bold uppercase tracking-wider border backdrop-blur-md ${completed
+                  ? "border-brand-mint/30 bg-brand-mint/15 text-emerald-800 dark:text-brand-mint"
+                  : "border-amber-500/30 dark:border-brand-yellow/30 bg-amber-500/15 dark:bg-brand-yellow/15 text-amber-800 dark:text-brand-yellow"
+                  }`}
               >
                 {completed ? "Completed" : "Enrolled"}
               </span>

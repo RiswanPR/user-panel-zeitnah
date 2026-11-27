@@ -46,10 +46,10 @@ const OnlineCourseCard = memo(function OnlineCourseCard({ course, compact = fals
     Math.max(0, Math.round(course.learningProgress?.completionPercent ?? 0))
   );
   const purchased =
-    !!course.learningProgress ||
-    !!course.purchased ||
-    !!course.isPurchased ||
-    !!course.isEnrolled;
+    !course.feeBlocked &&
+    (!!course.purchased ||
+      !!course.isPurchased ||
+      !!course.isEnrolled);
   const completed = purchased && progress >= 100;
   const chapterCount = course.chapters?.length ?? 0;
 
@@ -118,11 +118,10 @@ const OnlineCourseCard = memo(function OnlineCourseCard({ course, compact = fals
 
             {purchased && (
               <span
-                className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[9px] font-mono font-bold uppercase tracking-wider border backdrop-blur-md ${
-                  completed
-                    ? "border-brand-mint/30 bg-brand-mint/15 text-brand-mint"
-                    : "border-brand-yellow/30 bg-brand-yellow/15 text-brand-yellow"
-                }`}
+                className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[9px] font-mono font-bold uppercase tracking-wider border backdrop-blur-md ${completed
+                  ? "border-brand-mint/30 bg-brand-mint/15 text-brand-mint"
+                  : "border-brand-yellow/30 bg-brand-yellow/15 text-brand-yellow"
+                  }`}
               >
                 {completed ? "Completed" : "Enrolled"}
               </span>

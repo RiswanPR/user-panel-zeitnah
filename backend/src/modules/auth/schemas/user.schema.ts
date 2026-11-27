@@ -149,6 +149,13 @@ export class User {
   })
   otpExpiry!: Date | null;
 
+  // OTP FAILED ATTEMPTS COUNTER
+  @Prop({
+    type: Number,
+    default: 0,
+  })
+  otpAttempts!: number;
+
   // ACTIVE DEVICES / SESSIONS
   @Prop({
     type: [
@@ -239,6 +246,56 @@ export class User {
         End_Date: Date,
 
         duration: String,
+
+        status: {
+          type: String,
+          default: 'active',
+        },
+
+        isActive: {
+          type: Boolean,
+          default: true,
+        },
+
+        accessRevoked: {
+          type: Boolean,
+          default: false,
+        },
+
+        feeAccessDenied: {
+          type: Boolean,
+          default: false,
+        },
+
+        feeBlocked: {
+          type: Boolean,
+          default: false,
+        },
+
+        accessStatus: {
+          type: String,
+          default: 'active',
+        },
+
+        feeStatus: {
+          type: String,
+          default: '',
+        },
+
+        accessReason: {
+          type: String,
+          default: '',
+        },
+
+        pendingBalance: {
+          type: Number,
+          default: 0,
+        },
+
+        accessBlocked: {
+          type: Boolean,
+          default: false,
+        },
 
         learningProgress: {
           totalClasses: {
@@ -357,6 +414,26 @@ export class User {
     End_Date: Date;
 
     duration: string;
+
+    status?: string;
+
+    isActive?: boolean;
+
+    accessRevoked?: boolean;
+
+    feeAccessDenied?: boolean;
+
+    feeBlocked?: boolean;
+
+    accessStatus?: string;
+
+    feeStatus?: string;
+
+    accessReason?: string;
+
+    pendingBalance?: number;
+
+    accessBlocked?: boolean;
 
     learningProgress: {
       totalClasses: number;

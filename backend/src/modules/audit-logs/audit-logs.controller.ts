@@ -7,6 +7,7 @@ import {
   Req,
   UseGuards,
 } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 
 import type { Request } from 'express';
 
@@ -14,6 +15,7 @@ import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import type { AuthenticatedUser } from '../auth/auth.service';
 import type { AuditLogSeverity } from './schemas/audit-log.schema';
 import { AuditLogsService } from './audit-logs.service';
+import { LogClientErrorDto } from './dto/log-client-error.dto';
 
 type AuthenticatedRequest = Request & {
   user: AuthenticatedUser;
@@ -21,7 +23,7 @@ type AuthenticatedRequest = Request & {
 
 @Controller('audit-logs')
 export class AuditLogsController {
-  constructor(private readonly auditLogsService: AuditLogsService) {}
+  constructor(private readonly auditLogsService: AuditLogsService) { }
 
   @UseGuards(JwtAuthGuard)
   @Get()
@@ -58,12 +60,21 @@ export class AuditLogsController {
   }
 
   @Post('client-error')
-  logClientError(@Req() req: Request, @Body() body: any) {
-    // Log the detailed diagnostic internally
-    const correlationId = body.correlationId || 'no-correlation-id';
+  @Throttle({
+    default: {
+      limit: 15,
+      ttl: 60000,
+    },
+  })
+  logClientError(@Req() _req: Request, @Body() body: LogClientErrorDto) {
+    const correlationId = (body.correlationId || 'no-correlation-id').replace(
+      /[\r\n]/g,
+      ' ',
+    );
+    const apiUrl = (body.apiUrl || 'unknown').replace(/[\r\n]/g, ' ');
+    const message = (body.message || '').replace(/[\r\n]/g, ' ');
     console.error(
-      `[CLIENT_ERROR] [${correlationId}] URL: ${body.apiUrl} Status: ${body.httpStatus}`,
-      JSON.stringify(body, null, 2),
+      `[CLIENT_ERROR] [${correlationId}] URL: ${apiUrl} Status: ${body.httpStatus ?? 'unknown'} Message: ${message}`,
     );
     return { success: true };
   }

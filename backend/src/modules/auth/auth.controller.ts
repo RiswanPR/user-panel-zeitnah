@@ -29,6 +29,7 @@ import { RefreshTokenDto } from './dto/refresh-token.dto';
 
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { Throttle } from '@nestjs/throttler';
+import { getTrustedClientIp } from '../../config/proxy.config';
 
 type AuthenticatedRequest = Request & {
   user: AuthenticatedUser;
@@ -39,18 +40,22 @@ export class AuthController {
   constructor(
     private readonly authService: AuthService,
     @Optional() private readonly signedUrlService?: SignedUrlService,
-  ) {}
+  ) { }
 
-  private setAuthCookies(res: Response, token?: string, refreshToken?: string) {
+  private getAuthCookieOptions() {
     const isProduction = process.env.NODE_ENV === 'production';
     const cookieDomain = process.env.COOKIE_DOMAIN || undefined;
-    const cookieOptions = {
+    return {
       httpOnly: true,
       secure: isProduction,
       sameSite: isProduction ? ('none' as const) : ('lax' as const),
       path: '/',
       ...(isProduction && cookieDomain ? { domain: cookieDomain } : {}),
     };
+  }
+
+  private setAuthCookies(res: Response, token?: string, refreshToken?: string) {
+    const cookieOptions = this.getAuthCookieOptions();
     const NINETY_DAYS_MS = 90 * 24 * 60 * 60 * 1000;
     const FIFTEEN_MINUTES_MS = 15 * 60 * 1000;
     const refreshTokenMaxAge =
@@ -74,15 +79,7 @@ export class AuthController {
   }
 
   private clearAuthCookies(res: Response) {
-    const isProduction = process.env.NODE_ENV === 'production';
-    const cookieDomain = process.env.COOKIE_DOMAIN || undefined;
-    const cookieOptions = {
-      httpOnly: true,
-      secure: isProduction,
-      sameSite: isProduction ? ('none' as const) : ('lax' as const),
-      path: '/',
-      ...(isProduction && cookieDomain ? { domain: cookieDomain } : {}),
-    };
+    const cookieOptions = this.getAuthCookieOptions();
     res.clearCookie('token', cookieOptions);
     res.clearCookie('refreshToken', cookieOptions);
   }
@@ -112,15 +109,7 @@ export class AuthController {
   }
 
   private getClientIp(req: Request) {
-    return this.normalizeIp(
-      this.getHeaderValue(req, 'cf-connecting-ip') ||
-        this.getHeaderValue(req, 'true-client-ip') ||
-        this.getHeaderValue(req, 'x-real-ip') ||
-        this.getHeaderValue(req, 'x-forwarded-for') ||
-        req.ip ||
-        req.socket?.remoteAddress ||
-        '',
-    );
+    return getTrustedClientIp(req);
   }
 
   // TEST ROUTE
