@@ -480,8 +480,8 @@ function ClassView() {
         message: isTimeout
           ? "The server is taking too long to respond. Please try again."
           : error?.response?.data?.message ||
-            error?.friendlyMessage ||
-            "Could not load class content. Please try again.",
+          error?.friendlyMessage ||
+          "Could not load class content. Please try again.",
         isTimeout,
       });
     } finally {
@@ -699,13 +699,13 @@ function ClassView() {
     s3ProgressRef.current.maxCoveredSeconds = initial?.coveredSeconds || 0;
     latestSnapshotRef.current = initial && lessonId
       ? createProgressSnapshot({
-          classId: lessonId,
-          completed: Boolean(initial.completed),
-          currentTimeSeconds: initial.lastPositionSeconds || 0,
-          durationSeconds: initial.durationSeconds || 0,
-          totalCoveredSeconds: initial.coveredSeconds || 0,
-          totalPlayedSeconds: initial.watchedSeconds || 0,
-        })
+        classId: lessonId,
+        completed: Boolean(initial.completed),
+        currentTimeSeconds: initial.lastPositionSeconds || 0,
+        durationSeconds: initial.durationSeconds || 0,
+        totalCoveredSeconds: initial.coveredSeconds || 0,
+        totalPlayedSeconds: initial.watchedSeconds || 0,
+      })
       : null;
     dataRef.current = data;
   }, [data, activeClassId]);
@@ -733,7 +733,7 @@ function ClassView() {
       return undefined;
     }
     let cancelled = false;
-    let cleanup = () => {};
+    let cleanup = () => { };
     let saveInFlight = false;
     let pendingSaveOptions = null;
     let completedPersisted = Boolean(
@@ -757,7 +757,11 @@ function ClassView() {
         savedBase.coveredSeconds,
         Number(sessionCoveredSeconds) || 0
       );
-      const isCompleted = Boolean(completed || completedPersisted);
+      const isCompleted = Boolean(
+        completed ||
+        completedPersisted ||
+        (latestSnapshotRef.current?.classId === boundClassId && latestSnapshotRef.current?.completed)
+      );
       const snapshot = createProgressSnapshot({
         classId: boundClassId,
         completed: isCompleted,
@@ -797,7 +801,7 @@ function ClassView() {
       saveInFlight = true;
       let shouldDrainPending = false;
       try {
-        const snapshot = await buildProgressSnapshot(effectiveCompleted);
+        const snapshot = await buildProgressSnapshot(effectiveCompleted || completedPersisted);
         if (!snapshot || cancelled) return;
         if (
           !force &&
@@ -849,11 +853,7 @@ function ClassView() {
       } finally {
         saveInFlight = false;
         if (!cancelled && pendingSaveOptions && boundClassId === activeClassIdRef.current) {
-          if (completedPersisted && pendingSaveOptions.completed) {
-            pendingSaveOptions = null;
-          } else {
-            shouldDrainPending = true;
-          }
+          shouldDrainPending = true;
         }
       }
 
@@ -1029,7 +1029,7 @@ function ClassView() {
               if (parts.length === 3) {
                 const payload = JSON.parse(atob(parts[1]));
                 if (payload?.exp && payload.exp * 1000 - Date.now() < 60000) {
-                  await getRefreshedToken().catch(() => {});
+                  await getRefreshedToken().catch(() => { });
                 }
               }
             } catch {
@@ -1080,7 +1080,7 @@ function ClassView() {
               }
               // Note: Readiness cancellation is strictly handled via verified player.video
               // listeners (loadedmetadata, play, timeupdate). Raw postMessages do NOT clear watchdog.
-            } catch {}
+            } catch { }
           }
         };
 
@@ -1088,7 +1088,7 @@ function ClassView() {
         if (player.api && typeof player.api.addEventListener === "function") {
           try {
             player.api.addEventListener("error", handlePlayerError);
-          } catch {}
+          } catch { }
         }
         window.addEventListener("message", handlePostMessage);
         window.addEventListener("pagehide", onPageHide);
@@ -1107,7 +1107,7 @@ function ClassView() {
           if (player.api && typeof player.api.removeEventListener === "function") {
             try {
               player.api.removeEventListener("error", handlePlayerError);
-            } catch {}
+            } catch { }
           }
           window.removeEventListener("message", handlePostMessage);
           window.removeEventListener("pagehide", onPageHide);
@@ -1440,7 +1440,7 @@ function ClassView() {
         const { targetClassId, body } = sanitizeProgressPayload(snapshotToFlush, lessonToFlush);
         const endpoint = resolveProgressEndpoint(targetClassId);
         if (endpoint && body) {
-          api.post(endpoint, body).catch(() => {});
+          api.post(endpoint, body).catch(() => { });
         }
       }
 
