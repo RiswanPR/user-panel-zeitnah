@@ -757,11 +757,7 @@ function ClassView() {
         savedBase.coveredSeconds,
         Number(sessionCoveredSeconds) || 0
       );
-      const isCompleted = Boolean(
-        completed ||
-        completedPersisted ||
-        (latestSnapshotRef.current?.classId === boundClassId && latestSnapshotRef.current?.completed)
-      );
+      const isCompleted = Boolean(completed || completedPersisted);
       const snapshot = createProgressSnapshot({
         classId: boundClassId,
         completed: isCompleted,
@@ -801,7 +797,7 @@ function ClassView() {
       saveInFlight = true;
       let shouldDrainPending = false;
       try {
-        const snapshot = await buildProgressSnapshot(effectiveCompleted || completedPersisted);
+        const snapshot = await buildProgressSnapshot(effectiveCompleted);
         if (!snapshot || cancelled) return;
         if (
           !force &&
@@ -853,7 +849,11 @@ function ClassView() {
       } finally {
         saveInFlight = false;
         if (!cancelled && pendingSaveOptions && boundClassId === activeClassIdRef.current) {
-          shouldDrainPending = true;
+          if (completedPersisted && pendingSaveOptions.completed) {
+            pendingSaveOptions = null;
+          } else {
+            shouldDrainPending = true;
+          }
         }
       }
 

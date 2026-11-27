@@ -443,8 +443,13 @@ describe('Final Production Hardening Verification Suite', () => {
         /document\.visibilityState\s*===\s*["']hidden["']/,
       );
 
-      // saveInFlightRef lock preventing overlapping duplicate progress requests
-      expect(content).toContain('saveInFlightRef');
+      // Overlapping-save lock + pending completion deduplication guard (VdoCipher & S3)
+      expect(content).toContain('saveInFlight');
+      expect(content).toContain('mergePendingSaveOptions');
+      expect(
+        content.includes('completedPersisted && pendingSaveOptions.completed'),
+      ).toBe(true);
+      expect(content).toContain('s3ProgressRef.current');
     });
   });
 });

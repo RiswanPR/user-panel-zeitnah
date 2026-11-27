@@ -198,6 +198,68 @@ export class CoursesService {
     return calculateLearningStreak(activityDates);
   }
 
+  private hasActiveEnrollmentAccess(enrollment: any): boolean {
+    if (!enrollment) return false;
+    if (enrollment.isActive === false || enrollment.accessRevoked === true) {
+      return false;
+    }
+    const status = String(enrollment.status || '')
+      .trim()
+      .toLowerCase();
+    if (
+      status &&
+      ['revoked', 'suspended', 'cancelled', 'inactive', 'expired'].includes(
+        status,
+      )
+    ) {
+      return false;
+    }
+    return true;
+  }
+
+  private findUserEnrollment(user: any, courseId: string) {
+    if (!user || !Array.isArray(user.course)) return undefined;
+    return user.course.find(
+      (entry: any) => entry?.courseId && entry.courseId.toString() === courseId,
+    );
+  }
+
+  private validateProgressPayload(payload: UpdateClassProgressDto) {
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      throw new BadRequestException('Invalid progress payload');
+    }
+
+    const numericFields: Array<keyof UpdateClassProgressDto> = [
+      'currentTimeSeconds',
+      'durationSeconds',
+      'totalPlayedSeconds',
+      'totalCoveredSeconds',
+      'progressPercent',
+    ];
+
+    for (const field of numericFields) {
+      const value = payload[field];
+      if (value === undefined) continue;
+      if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+        throw new BadRequestException(`Invalid ${field}`);
+      }
+    }
+
+    if (
+      payload.progressPercent !== undefined &&
+      payload.progressPercent > 100
+    ) {
+      throw new BadRequestException('progressPercent cannot exceed 100');
+    }
+
+    if (
+      payload.completed !== undefined &&
+      typeof payload.completed !== 'boolean'
+    ) {
+      throw new BadRequestException('Invalid completed flag');
+    }
+  }
+
   private getCourseTotalClasses(course: any) {
     return (course.chapters || []).reduce(
       (sum: number, chapter: any) => sum + (chapter.classes?.length || 0),
@@ -260,18 +322,95 @@ export class CoursesService {
     };
   }
 
+  private mergeClassProgressEntries(
+    entries: any[],
+    fallbackDurationSeconds = 0,
+  ) {
+    let merged: any = null;
+    for (const rawEntry of entries) {
+      const item =
+        typeof rawEntry?.toObject === 'function'
+          ? rawEntry.toObject()
+          : rawEntry;
+      if (!merged) {
+        merged = { ...item };
+        continue;
+      }
+      merged.watchedSeconds = Math.max(
+        this.normaliseSeconds(merged.watchedSeconds),
+        this.normaliseSeconds(item.watchedSeconds),
+      );
+      merged.coveredSeconds = Math.max(
+        this.normaliseSeconds(merged.coveredSeconds),
+        this.normaliseSeconds(item.coveredSeconds),
+      );
+      merged.durationSeconds = Math.max(
+        this.normaliseSeconds(merged.durationSeconds),
+        this.normaliseSeconds(item.durationSeconds),
+      );
+      merged.lastPositionSeconds = Math.max(
+        this.normaliseSeconds(merged.lastPositionSeconds),
+        this.normaliseSeconds(item.lastPositionSeconds),
+      );
+      merged.completed = Boolean(merged.completed || item.completed);
+      if (
+        item.startedAt &&
+        (!merged.startedAt ||
+          new Date(item.startedAt) < new Date(merged.startedAt))
+      ) {
+        merged.startedAt = item.startedAt;
+      }
+      if (
+        item.lastWatchedAt &&
+        (!merged.lastWatchedAt ||
+          new Date(item.lastWatchedAt) > new Date(merged.lastWatchedAt))
+      ) {
+        merged.lastWatchedAt = item.lastWatchedAt;
+      }
+      if (merged.completed && !merged.completedAt && item.completedAt) {
+        merged.completedAt = item.completedAt;
+      }
+    }
+    return this.normaliseClassProgress(merged, fallbackDurationSeconds);
+  }
+
+  private getNormalisedClassProgress(
+    enrollment: any,
+    classId: string,
+    fallbackDurationSeconds = 0,
+  ) {
+    const matchingEntries = (enrollment?.classProgress || []).filter(
+      (entry: any) => entry?.classId && String(entry.classId) === classId,
+    );
+    if (matchingEntries.length === 0) {
+      return null;
+    }
+    return this.mergeClassProgressEntries(
+      matchingEntries,
+      fallbackDurationSeconds,
+    );
+  }
+
   private summariseLearningProgress(course: any, enrollment: any) {
     const totalClasses = this.getCourseTotalClasses(course);
     const { classIds, durationByClassId } = this.getCourseClassMeta(course);
 
-    const classProgress = (enrollment.classProgress || [])
-      .filter((item: any) => item.classId && classIds.has(item.classId))
-      .map((item: any) =>
-        this.normaliseClassProgress(
-          item,
-          durationByClassId.get(item.classId) || 0,
-        ),
-      );
+    const groupedByClassId = new Map<string, any[]>();
+    for (const item of enrollment?.classProgress || []) {
+      const cid = item?.classId ? String(item.classId) : '';
+      if (!cid || !classIds.has(cid)) continue;
+      const list = groupedByClassId.get(cid);
+      if (list) {
+        list.push(item);
+      } else {
+        groupedByClassId.set(cid, [item]);
+      }
+    }
+
+    const classProgress = Array.from(groupedByClassId.entries()).map(
+      ([cid, items]) =>
+        this.mergeClassProgressEntries(items, durationByClassId.get(cid) || 0),
+    );
 
     const watchedClasses = classProgress.filter(
       (item: any) => (item.progressPercent || 0) > 0,
@@ -522,9 +661,7 @@ export class CoursesService {
     // ADD PROGRESS
     const formatted = await Promise.all(
       courses.map(async (course) => {
-        const progress = user.course.find(
-          (c: any) => c.courseId.toString() === course._id.toString(),
-        );
+        const progress = this.findUserEnrollment(user, course._id.toString());
         const learningProgress = progress
           ? this.summariseLearningProgress(course, progress)
           : null;
@@ -564,9 +701,7 @@ export class CoursesService {
 
     const courseProgress = await Promise.all(
       courses.map(async (course) => {
-        const enrollment = user.course.find(
-          (entry: any) => entry.courseId.toString() === course._id.toString(),
-        );
+        const enrollment = this.findUserEnrollment(user, course._id.toString());
         const learningProgress = enrollment
           ? this.summariseLearningProgress(course, enrollment)
           : null;
@@ -664,13 +799,13 @@ export class CoursesService {
     }
 
     const user = userId ? await this.userModel.findById(userId) : null;
-    const enrollment = user?.course?.find(
-      (entry: any) => entry.courseId.toString() === course._id.toString(),
-    );
+    const enrollment = this.findUserEnrollment(user, course._id.toString());
     let purchased = false;
 
     if (user) {
-      purchased = Boolean(enrollment);
+      purchased = Boolean(
+        enrollment && this.hasActiveEnrollmentAccess(enrollment),
+      );
     }
 
     const courseObj = course.toObject();
@@ -697,15 +832,11 @@ export class CoursesService {
             classes: chapter.classes.map((cls: any) => {
               if (isUnlocked) {
                 const classId = cls._id.toString();
-                const rawProgress = enrollment?.classProgress?.find(
-                  (entry: any) => entry.classId === classId,
+                const progress = this.getNormalisedClassProgress(
+                  enrollment,
+                  classId,
+                  this.parseDurationToSeconds(cls.duration),
                 );
-                const progress = rawProgress
-                  ? this.normaliseClassProgress(
-                      rawProgress,
-                      this.parseDurationToSeconds(cls.duration),
-                    )
-                  : null;
 
                 return {
                   ...cls,
@@ -745,15 +876,11 @@ export class CoursesService {
 
         classes: chapter.classes.map((cls: any) => {
           const classId = cls._id.toString();
-          const rawProgress = enrollment?.classProgress?.find(
-            (entry: any) => entry.classId === classId,
+          const progress = this.getNormalisedClassProgress(
+            enrollment,
+            classId,
+            this.parseDurationToSeconds(cls.duration),
           );
-          const progress = rawProgress
-            ? this.normaliseClassProgress(
-                rawProgress,
-                this.parseDurationToSeconds(cls.duration),
-              )
-            : null;
 
           return {
             ...cls,
@@ -794,15 +921,15 @@ export class CoursesService {
     }
 
     const user = userId ? await this.userModel.findById(userId) : null;
-    const enrollment = user?.course?.find(
-      (entry: any) => entry.courseId.toString() === courseId,
-    );
+    const enrollment = this.findUserEnrollment(user, courseId);
     let purchased = false;
     let learningProgress: any = null;
 
     // CHECK PURCHASE
     if (user) {
-      purchased = Boolean(enrollment);
+      purchased = Boolean(
+        enrollment && this.hasActiveEnrollmentAccess(enrollment),
+      );
       learningProgress = enrollment
         ? this.summariseLearningProgress(course, enrollment)
         : null;
@@ -816,34 +943,19 @@ export class CoursesService {
     const chapters = course.chapters.map(
       (chapter: any, chapterIndex: number) => {
         const chapterClasses = chapter.classes || [];
-        const completedClasses = chapterClasses.filter((cls: any) => {
-          const classId = cls._id.toString();
-          const progress = enrollment?.classProgress?.find(
-            (entry: any) => entry.classId === classId,
-          );
-          const normalisedProgress = progress
-            ? this.normaliseClassProgress(
-                progress,
-                this.parseDurationToSeconds(cls.duration),
-              )
-            : null;
-
-          return normalisedProgress?.completed;
-        }).length;
-        const watchedClasses = chapterClasses.filter((cls: any) => {
-          const classId = cls._id.toString();
-          const progress = enrollment?.classProgress?.find(
-            (entry: any) => entry.classId === classId,
-          );
-          const normalisedProgress = progress
-            ? this.normaliseClassProgress(
-                progress,
-                this.parseDurationToSeconds(cls.duration),
-              )
-            : null;
-
-          return (normalisedProgress?.progressPercent || 0) > 0;
-        }).length;
+        const normalisedClasses = chapterClasses.map((cls: any) =>
+          this.getNormalisedClassProgress(
+            enrollment,
+            cls._id.toString(),
+            this.parseDurationToSeconds(cls.duration),
+          ),
+        );
+        const completedClasses = normalisedClasses.filter(
+          (progress: any) => progress?.completed,
+        ).length;
+        const watchedClasses = normalisedClasses.filter(
+          (progress: any) => (progress?.progressPercent || 0) > 0,
+        ).length;
         const progressPercent =
           chapterClasses.length > 0
             ? Math.min(
@@ -927,16 +1039,13 @@ export class CoursesService {
 
     // CHECK PURCHASE
     const user = userId ? await this.userModel.findById(userId) : null;
+    const enrollment = this.findUserEnrollment(user, course._id.toString());
 
     if (user) {
-      purchased =
-        user?.course?.some((c: any) => c.courseId.toString() === courseId) ||
-        false;
+      purchased = Boolean(
+        enrollment && this.hasActiveEnrollmentAccess(enrollment),
+      );
     }
-
-    const enrollment = user?.course?.find(
-      (entry: any) => entry.courseId.toString() === course._id.toString(),
-    );
 
     const isRecording =
       String(course.type || '')
@@ -955,15 +1064,11 @@ export class CoursesService {
     const classes = await Promise.all(
       chapter.classes.map(async (cls: any) => {
         const classId = cls._id.toString();
-        const classProgress = enrollment?.classProgress?.find(
-          (entry: any) => entry.classId === classId,
+        const progress = this.getNormalisedClassProgress(
+          enrollment,
+          classId,
+          this.parseDurationToSeconds(cls.duration),
         );
-        const progress = classProgress
-          ? this.normaliseClassProgress(
-              classProgress,
-              this.parseDurationToSeconds(cls.duration),
-            )
-          : null;
 
         const mappedClass = {
           _id: cls._id,
@@ -1072,10 +1177,10 @@ export class CoursesService {
     }
 
     // PURCHASE CHECK (reuse the single user query)
-    const enrollment = user?.course?.find(
-      (entry: any) => entry.courseId.toString() === course._id.toString(),
+    const enrollment = this.findUserEnrollment(user, course._id.toString());
+    const purchased = Boolean(
+      enrollment && this.hasActiveEnrollmentAccess(enrollment),
     );
-    const purchased = Boolean(enrollment);
 
     const isRecording =
       String(course.type || '')
@@ -1138,16 +1243,11 @@ export class CoursesService {
         : Promise.resolve(null),
     ]);
 
-    const rawClassProgress =
-      enrollment?.classProgress?.find(
-        (entry: any) => entry.classId === classId,
-      ) || null;
-    const classProgress = rawClassProgress
-      ? this.normaliseClassProgress(
-          rawClassProgress,
-          this.parseDurationToSeconds(cls.duration),
-        )
-      : null;
+    const classProgress = this.getNormalisedClassProgress(
+      enrollment,
+      classId,
+      this.parseDurationToSeconds(cls.duration),
+    );
     const learningProgress = enrollment
       ? this.summariseLearningProgress(course, enrollment)
       : {
@@ -1168,7 +1268,8 @@ export class CoursesService {
     }
 
     return {
-      purchased: true,
+      purchased,
+      isFreePreview: !purchased && isUnlocked,
 
       course: {
         _id: course._id,
@@ -1221,27 +1322,34 @@ export class CoursesService {
     payload: UpdateClassProgressDto,
     attempt = 0,
   ) {
+    if (!userId) {
+      throw new UnauthorizedException('User authentication required');
+    }
     if (!Types.ObjectId.isValid(classId)) {
       throw new BadRequestException('Invalid class ID format');
     }
-    const course = await this.courseModel.findOne({
-      'chapters.classes._id': classId,
-    });
+    this.validateProgressPayload(payload);
+
+    const [course, user] = await Promise.all([
+      this.courseModel.findOne({
+        'chapters.classes._id': classId,
+      }),
+      this.userModel.findById(userId),
+    ]);
 
     if (!course) {
       throw new NotFoundException('Class not found');
     }
 
-    const user = await this.userModel.findById(userId);
-
     if (!user) {
       throw new NotFoundException('User not found');
     }
 
-    const enrollment = user.course?.find(
-      (entry: any) => entry.courseId.toString() === course._id.toString(),
-    );
-    const purchased = Boolean(enrollment);
+    if (user.account_Status?.isBlocked || user.account_Status?.isDeleted) {
+      throw new ForbiddenException('Account restricted');
+    }
+
+    const enrollment = this.findUserEnrollment(user, course._id.toString());
 
     const isRecording =
       String(course.type || '')
@@ -1251,20 +1359,24 @@ export class CoursesService {
     const isFreePreviewClass = firstTwoChapters.some((ch: any) =>
       ch.classes?.some((cls: any) => cls._id?.toString() === classId),
     );
-    const isUnlocked = purchased || (isRecording && isFreePreviewClass);
+    const isFreePreview = !enrollment && isRecording && isFreePreviewClass;
 
     if (!enrollment) {
-      if (isUnlocked) {
-        return {
-          classProgress: null,
-          learningProgress: null,
-        };
-      }
-      throw new ForbiddenException('Course not purchased');
+      throw new ForbiddenException(
+        isFreePreview
+          ? 'Course enrollment required to persist class progress'
+          : 'Course not purchased',
+      );
+    }
+
+    if (!this.hasActiveEnrollmentAccess(enrollment)) {
+      throw new ForbiddenException(
+        'Enrollment does not grant access to this course',
+      );
     }
 
     const chapter = course.chapters.find((chapter: any) =>
-      chapter.classes.some((cls: any) => cls._id.toString() === classId),
+      chapter.classes.some((cls: any) => cls._id?.toString() === classId),
     );
 
     if (!chapter) {
@@ -1289,18 +1401,122 @@ export class CoursesService {
 
     const now = new Date();
 
-    const existing = enrollment.classProgress.find(
-      (entry: any) => entry.classId === classId,
+    const matchingEntries = enrollment.classProgress.filter(
+      (entry: any) => entry?.classId && String(entry.classId) === classId,
     );
+    const existing =
+      matchingEntries.length > 0
+        ? this.mergeClassProgressEntries(
+            matchingEntries,
+            this.parseDurationToSeconds(cls.duration),
+          )
+        : null;
     const previousWatchedMinutes = Math.floor(
       this.normaliseSeconds(existing?.watchedSeconds) / 60,
     );
 
-    const durationSeconds = Math.max(
-      this.normaliseSeconds(existing?.durationSeconds),
-      this.parseDurationToSeconds(cls.duration),
-      this.normaliseSeconds(payload.durationSeconds),
+    const MAX_CLASS_DURATION_SECONDS = 86400; // 24-hour upper bound per class
+    const catalogDurationSeconds = this.parseDurationToSeconds(cls.duration);
+    const existingDurationSeconds = this.normaliseSeconds(
+      existing?.durationSeconds,
     );
+    const payloadDurationSeconds = this.normaliseSeconds(
+      payload.durationSeconds,
+    );
+
+    if (
+      payload.durationSeconds !== undefined &&
+      payload.durationSeconds > MAX_CLASS_DURATION_SECONDS
+    ) {
+      throw new BadRequestException(
+        'durationSeconds exceeds maximum permitted class duration',
+      );
+    }
+
+    const referenceKnownDuration =
+      catalogDurationSeconds > 0
+        ? catalogDurationSeconds
+        : existingDurationSeconds;
+
+    // Allow reasonable catalog-vs-player discrepancies (e.g., 60s -> 70s, 600s -> 640s)
+    // while blocking absurdly inflated durations.
+    const maxPermittedRuntimeDuration =
+      referenceKnownDuration > 0
+        ? Math.min(
+            MAX_CLASS_DURATION_SECONDS,
+            Math.max(
+              catalogDurationSeconds > 0
+                ? catalogDurationSeconds +
+                    Math.max(60, Math.ceil(catalogDurationSeconds * 0.25))
+                : 0,
+              existingDurationSeconds > 0
+                ? existingDurationSeconds +
+                    Math.max(60, Math.ceil(existingDurationSeconds * 0.25))
+                : 0,
+            ),
+          )
+        : MAX_CLASS_DURATION_SECONDS;
+
+    if (
+      catalogDurationSeconds > 0 &&
+      payload.durationSeconds !== undefined &&
+      payload.durationSeconds > maxPermittedRuntimeDuration
+    ) {
+      throw new BadRequestException('durationSeconds exceeds class duration');
+    }
+
+    // Do not let a client mark a long class completed early via a tiny fabricated durationSeconds
+    const minPlausibleRuntimeDuration =
+      referenceKnownDuration > 0 ? Math.floor(referenceKnownDuration * 0.5) : 0;
+    const isPayloadDurationPlausible =
+      payloadDurationSeconds > 0 &&
+      payloadDurationSeconds <= maxPermittedRuntimeDuration &&
+      payloadDurationSeconds >= minPlausibleRuntimeDuration;
+
+    const knownBaseDuration = Math.max(
+      catalogDurationSeconds,
+      existingDurationSeconds,
+    );
+    const activeReferenceDuration = isPayloadDurationPlausible
+      ? Math.max(knownBaseDuration, payloadDurationSeconds)
+      : knownBaseDuration > 0
+        ? knownBaseDuration
+        : payloadDurationSeconds;
+
+    const maxPermittedPosition =
+      activeReferenceDuration > 0
+        ? Math.min(
+            MAX_CLASS_DURATION_SECONDS,
+            activeReferenceDuration +
+              Math.max(15, Math.ceil(activeReferenceDuration * 0.1)),
+          )
+        : MAX_CLASS_DURATION_SECONDS;
+
+    if (
+      payload.currentTimeSeconds !== undefined &&
+      payload.currentTimeSeconds > maxPermittedPosition
+    ) {
+      throw new BadRequestException(
+        'Playback position exceeds permitted duration',
+      );
+    }
+    if (
+      payload.totalCoveredSeconds !== undefined &&
+      payload.totalCoveredSeconds > maxPermittedPosition
+    ) {
+      throw new BadRequestException(
+        'Covered duration exceeds permitted duration',
+      );
+    }
+
+    const durationSeconds = isPayloadDurationPlausible
+      ? payloadDurationSeconds
+      : Math.max(
+          knownBaseDuration,
+          payloadDurationSeconds > maxPermittedRuntimeDuration
+            ? 0
+            : payloadDurationSeconds,
+        );
 
     const watchedSeconds = Math.max(
       this.normaliseSeconds(existing?.watchedSeconds),
@@ -1326,6 +1542,28 @@ export class CoursesService {
         ? Math.min(100, Math.round((coveredSeconds / durationSeconds) * 100))
         : Math.min(100, Math.round(payload.progressPercent || 0));
 
+    if (payload.completed === true && !existing?.completed) {
+      if (durationSeconds > 0) {
+        const hasSufficientCoverage =
+          calculatedPercent >= 90 ||
+          coveredSeconds >= durationSeconds * 0.8 ||
+          watchedSeconds >= durationSeconds * 0.8;
+        if (!hasSufficientCoverage) {
+          throw new BadRequestException(
+            'Completion state is inconsistent with watched progress',
+          );
+        }
+      } else if (
+        watchedSeconds <= 0 &&
+        coveredSeconds <= 0 &&
+        (payload.progressPercent ?? 0) < 90
+      ) {
+        throw new BadRequestException(
+          'Completion state requires playback progress',
+        );
+      }
+    }
+
     const completed =
       Boolean(existing?.completed) ||
       Boolean(payload.completed) ||
@@ -1345,6 +1583,7 @@ export class CoursesService {
       completedAt: completed ? existing?.completedAt || now : null,
     };
 
+    const hadNullGamification = user.gamification === null;
     const gamification = ensureGamification(user);
     const recentRewards: any[] = [];
     const nextWatchedMinutes = Math.floor(nextProgress.watchedSeconds / 60);
@@ -1371,10 +1610,10 @@ export class CoursesService {
       }
     }
 
-    if (
-      nextProgress.completed &&
-      !gamification.rewardedClassIds.includes(classId)
-    ) {
+    const alreadyRewardedClass = (gamification.rewardedClassIds || []).some(
+      (id: any) => String(id) === classId,
+    );
+    if (nextProgress.completed && !alreadyRewardedClass) {
       gamification.rewardedClassIds.push(classId);
 
       const reward = awardPoints(
@@ -1403,12 +1642,16 @@ export class CoursesService {
       });
     }
 
-    if (existing) {
-      Object.assign(existing, nextProgress);
+    if (matchingEntries.length > 0) {
+      enrollment.classProgress = enrollment.classProgress.filter(
+        (entry: any) => String(entry?.classId || '') !== classId,
+      );
+      enrollment.classProgress.push(nextProgress);
     } else if (
       nextProgress.watchedSeconds > 0 ||
       nextProgress.coveredSeconds > 0 ||
-      nextProgress.lastPositionSeconds > 0
+      nextProgress.lastPositionSeconds > 0 ||
+      nextProgress.completed
     ) {
       enrollment.classProgress.push(nextProgress);
     }
@@ -1428,11 +1671,14 @@ export class CoursesService {
 
     const courseId = course._id.toString();
 
+    const alreadyRewardedCourse = (gamification.rewardedCourseIds || []).some(
+      (id: any) => String(id) === courseId,
+    );
     if (
       enrollment.learningProgress.totalClasses > 0 &&
       enrollment.learningProgress.completedClasses >=
         enrollment.learningProgress.totalClasses &&
-      !gamification.rewardedCourseIds.includes(courseId)
+      !alreadyRewardedCourse
     ) {
       gamification.rewardedCourseIds.push(courseId);
 
@@ -1453,22 +1699,89 @@ export class CoursesService {
 
     syncGamificationStats(user);
 
-    user.markModified('course');
-    user.markModified('gamification');
+    const currentVersion = (user as any).__v;
+    const updateFilter: Record<string, any> = {
+      _id: user._id,
+      'course.courseId': enrollment.courseId,
+    };
 
-    try {
-      await user.save();
-    } catch (error: any) {
-      if (error?.name === 'VersionError' && attempt < 2) {
+    // Scope writes strictly to the target enrollment and the gamification fields owned by course progress.
+    // Unrelated enrollments and unrelated gamification properties (e.g., rewardedMilestones, profileCompletionRewards) are preserved.
+    const setFields: Record<string, any> = {
+      'course.$.classProgress': enrollment.classProgress,
+      'course.$.activityDates': enrollment.activityDates,
+      'course.$.learningProgress': enrollment.learningProgress,
+    };
+
+    if (hadNullGamification) {
+      setFields.gamification = user.gamification;
+    } else {
+      setFields['gamification.totalPoints'] = user.gamification.totalPoints;
+      setFields['gamification.level'] = user.gamification.level;
+      setFields['gamification.rank'] = user.gamification.rank;
+      setFields['gamification.completedCourses'] =
+        user.gamification.completedCourses;
+      setFields['gamification.completedClasses'] =
+        user.gamification.completedClasses;
+      setFields['gamification.totalWatchMinutes'] =
+        user.gamification.totalWatchMinutes;
+      setFields['gamification.profileCompletion'] =
+        user.gamification.profileCompletion;
+      setFields['gamification.achievements'] = user.gamification.achievements;
+      setFields['gamification.rewardedClassIds'] =
+        user.gamification.rewardedClassIds;
+      setFields['gamification.rewardedCourseIds'] =
+        user.gamification.rewardedCourseIds;
+      setFields['gamification.activityDates'] = user.gamification.activityDates;
+      setFields['gamification.recentActivities'] =
+        user.gamification.recentActivities;
+    }
+
+    const updateDoc: Record<string, any> = {
+      $set: setFields,
+    };
+
+    if (typeof currentVersion === 'number' && Number.isFinite(currentVersion)) {
+      updateFilter.__v = currentVersion;
+      updateDoc.$inc = { __v: 1 };
+    } else if (currentVersion === null) {
+      // MongoDB rejects $inc on explicit null; initialize __v cleanly via $set.
+      updateFilter.__v = null;
+      setFields.__v = 1;
+    } else {
+      updateFilter.__v = { $exists: false };
+      updateDoc.$inc = { __v: 1 };
+    }
+
+    const writeResult: any = await this.userModel.updateOne(
+      updateFilter,
+      updateDoc,
+    );
+
+    const isAcknowledged = writeResult?.acknowledged !== false;
+    const isMatched =
+      typeof writeResult?.matchedCount === 'number'
+        ? writeResult.matchedCount > 0
+        : (writeResult?.modifiedCount ?? 0) > 0;
+
+    if (!isAcknowledged) {
+      throw new InternalServerErrorException(
+        'Failed to persist class progress',
+      );
+    }
+
+    if (!isMatched) {
+      if (attempt < 5) {
         return this.updateClassProgress(classId, userId, payload, attempt + 1);
       }
-
-      throw error;
+      throw new InternalServerErrorException(
+        'Failed to persist class progress due to concurrent modification',
+      );
     }
 
     const updatedClassProgress =
       enrollment.classProgress.find(
-        (entry: any) => entry.classId === classId,
+        (entry: any) => String(entry?.classId || '') === classId,
       ) || null;
 
     return {
@@ -1713,10 +2026,10 @@ export class CoursesService {
     }
 
     const user = userId ? await this.userModel.findById(userId) : null;
-    const purchased =
-      user?.course?.some(
-        (c: any) => c.courseId.toString() === course._id.toString(),
-      ) || false;
+    const enrollment = this.findUserEnrollment(user, course._id.toString());
+    const purchased = Boolean(
+      enrollment && this.hasActiveEnrollmentAccess(enrollment),
+    );
 
     const isRecording =
       String(course.type || '')
@@ -1789,10 +2102,10 @@ export class CoursesService {
     }
 
     const user = userId ? await this.userModel.findById(userId) : null;
-    const purchased =
-      user?.course?.some(
-        (c: any) => c.courseId.toString() === course._id.toString(),
-      ) || false;
+    const enrollment = this.findUserEnrollment(user, course._id.toString());
+    const purchased = Boolean(
+      enrollment && this.hasActiveEnrollmentAccess(enrollment),
+    );
 
     const isRecording =
       String(course.type || '')

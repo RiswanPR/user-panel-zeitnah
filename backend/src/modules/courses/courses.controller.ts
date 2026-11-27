@@ -9,6 +9,7 @@ import {
   UseGuards,
   Header,
   ForbiddenException,
+  UnauthorizedException,
 } from '@nestjs/common';
 
 import { CoursesService } from './courses.service';
@@ -166,11 +167,11 @@ export class CoursesController {
     @Req()
     req: any,
   ) {
-    return this.coursesService.updateClassProgress(
-      classId,
-      req.user.userId,
-      body,
-    );
+    const userId = req?.user?.userId || req?.user?.id;
+    if (!userId) {
+      throw new UnauthorizedException('Authentication required');
+    }
+    return this.coursesService.updateClassProgress(classId, userId, body);
   }
 
   // =====================
