@@ -29,7 +29,9 @@ const CourseStandingStrip = memo(function CourseStandingStrip() {
   const { data: position } = useQuery({
     queryKey: ["leaderboard", "position"],
     queryFn: () => leaderboardService.getMyLeaderboardPosition(),
-    staleTime: 1000 * 60 * 2, // 2 minutes
+    staleTime: 1000 * 60 * 5, // 5 minutes
+    refetchOnMount: false,
+    refetchOnWindowFocus: false,
     enabled: Boolean(currentUserId),
     retry: 1,
   });
@@ -89,7 +91,7 @@ const CourseStandingStrip = memo(function CourseStandingStrip() {
                 <span className="font-heading font-extrabold text-2xl sm:text-3xl text-text-primary font-mono tracking-tight">
                   #{position.rank}
                 </span>
-                <span className="text-text-faint text-sm">•</span>
+                <span className="text-text-muted text-sm">•</span>
                 <span className="text-xs sm:text-sm font-mono font-bold text-text-secondary">
                   {(position.points || 0).toLocaleString()}{" "}
                   <span className="text-[10px] text-text-muted font-normal uppercase">

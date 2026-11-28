@@ -288,7 +288,7 @@ export default function LessonTabs({
       <div
         role="tablist"
         aria-label="Lesson workspace sections"
-        className="flex items-center gap-1 sm:gap-2 border-b border-border pb-px overflow-x-auto no-scrollbar"
+        className="flex items-center gap-0.5 sm:gap-2 border-b border-border pb-px overflow-x-auto no-scrollbar max-w-full"
       >
         {tabs.map((tab) => {
           const isActive = activeTab === tab.id;
@@ -300,7 +300,7 @@ export default function LessonTabs({
               aria-controls={`panel-${tab.id}`}
               id={`tab-${tab.id}`}
               onClick={() => setActiveTab(tab.id)}
-              className={`relative px-3 sm:px-4 py-2.5 sm:py-3 text-xs sm:text-sm font-semibold transition-all whitespace-nowrap cursor-pointer flex items-center gap-2 ${
+              className={`relative px-2.5 sm:px-4 py-2.5 sm:py-3 text-xs sm:text-sm font-semibold transition-all whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1.5 sm:gap-2 ${
                 isActive
                   ? 'text-text-primary'
                   : 'text-text-muted hover:text-text-primary'

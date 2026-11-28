@@ -11,6 +11,7 @@ import { useNavigate } from "react-router-dom";
 import OptimizedImage from "../ui/OptimizedImage";
 import CourseTypeBadge from "./CourseTypeBadge";
 import CourseEnquiryModal from "./CourseEnquiryModal";
+import CourseCoverFallback from "./CourseCoverFallback";
 import ZeitnahZMotif from "./ZeitnahZMotif";
 import { getUploadUrl } from "../../utils/courseUi";
 import { useCardSpotlight } from "../../hooks/useCardSpotlight";
@@ -51,10 +52,7 @@ const RecordingCourseCard = memo(function RecordingCourseCard({ course }) {
   const completed = purchased && progress >= 100;
   const chapterCount = course.chapters?.length ?? 0;
 
-  const imageUrl =
-    getUploadUrl(course.coverImage) ||
-    course.coverImage ||
-    "https://placehold.co/1920x1080/F5F7F6/12314C?text=Masterclass";
+  const imageUrl = getUploadUrl(course.coverImage) || course.coverImage || "";
 
   const handleCardClick = () => navigate(`/courses/${course._id}/chapters`);
 
@@ -102,6 +100,7 @@ const RecordingCourseCard = memo(function RecordingCourseCard({ course }) {
           <OptimizedImage
             src={imageUrl}
             alt={course.name}
+            fallback={<CourseCoverFallback type={course.type || "recording"} />}
             containerClassName="h-full w-full"
             className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-105"
           />
@@ -128,15 +127,15 @@ const RecordingCourseCard = memo(function RecordingCourseCard({ course }) {
         <div className="relative z-10 flex flex-1 flex-col justify-between p-5 gap-4">
           <div className="space-y-2">
             <div className="flex items-center gap-2 text-[10px] font-mono text-text-muted uppercase">
-              <BookOpen className="w-3 h-3 text-brand-mint" />
+              <BookOpen className="w-3 h-3 text-emerald-700 dark:text-brand-mint" />
               <span>
                 {chapterCount} {chapterCount === 1 ? "Chapter" : "Chapters"}
               </span>
-              <span className="text-text-faint">•</span>
+              <span className="text-text-muted">•</span>
               <span>Self-Paced</span>
             </div>
 
-            <h3 className="font-heading text-lg font-extrabold text-text-primary tracking-tight leading-snug line-clamp-2 min-h-[3.25rem] group-hover:text-brand-mint transition-colors">
+            <h3 className="font-heading text-lg font-extrabold text-text-primary tracking-tight leading-snug line-clamp-2 min-h-[3.25rem] group-hover:text-brand-primary dark:group-hover:text-brand-mint transition-colors">
               {course.name}
             </h3>
 

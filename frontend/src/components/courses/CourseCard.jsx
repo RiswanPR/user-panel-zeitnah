@@ -11,6 +11,7 @@ import { useNavigate } from "react-router-dom";
 import OptimizedImage from "../ui/OptimizedImage";
 import CourseTypeBadge from "./CourseTypeBadge";
 import CourseEnquiryModal from "./CourseEnquiryModal";
+import CourseCoverFallback from "./CourseCoverFallback";
 import ZeitnahZMotif from "./ZeitnahZMotif";
 import { getUploadUrl } from "../../utils/courseUi";
 
@@ -38,10 +39,7 @@ const CourseCard = memo(function CourseCard({ course }) {
   const completed = purchased && progress >= 100;
   const chapterCount = course.chapters?.length ?? 0;
 
-  const imageUrl =
-    getUploadUrl(course.coverImage) ||
-    course.coverImage ||
-    "https://placehold.co/1920x1080/F5F7F6/12314C?text=Course";
+  const imageUrl = getUploadUrl(course.coverImage) || course.coverImage || "";
 
   const handleCardClick = () => navigate(`/courses/${course._id}/chapters`);
 
@@ -79,6 +77,7 @@ const CourseCard = memo(function CourseCard({ course }) {
           <OptimizedImage
             src={imageUrl}
             alt={course.name}
+            fallback={<CourseCoverFallback type={course.type} />}
             containerClassName="h-full w-full"
             className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-105"
           />
@@ -90,8 +89,8 @@ const CourseCard = memo(function CourseCard({ course }) {
               <span
                 className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[9px] font-mono font-bold uppercase tracking-wider border backdrop-blur-md ${
                   completed
-                    ? "border-brand-mint/30 bg-brand-mint/15 text-brand-mint"
-                    : "border-brand-yellow/30 bg-brand-yellow/15 text-brand-yellow"
+                    ? "border-emerald-600/30 bg-emerald-600/15 text-emerald-900 dark:border-brand-mint/30 dark:bg-brand-mint/15 dark:text-brand-mint"
+                    : "border-amber-500/40 bg-amber-500/15 text-amber-900 dark:border-brand-yellow/30 dark:bg-brand-yellow/15 dark:text-brand-yellow"
                 }`}
               >
                 {completed ? "Completed" : "Enrolled"}
@@ -104,13 +103,13 @@ const CourseCard = memo(function CourseCard({ course }) {
         <div className="flex flex-1 flex-col justify-between p-5 gap-4">
           <div className="space-y-2">
             <div className="flex items-center gap-2 text-[10px] font-mono text-text-muted uppercase">
-              <BookOpen className="w-3 h-3 text-brand-mint" />
+              <BookOpen className="w-3 h-3 text-emerald-700 dark:text-brand-mint" />
               <span>
                 {chapterCount} {chapterCount === 1 ? "Chapter" : "Chapters"}
               </span>
             </div>
 
-            <h3 className="font-heading text-lg font-extrabold text-text-primary tracking-tight leading-snug line-clamp-2 min-h-[3.25rem] group-hover:text-brand-mint transition-colors">
+            <h3 className="font-heading text-lg font-extrabold text-text-primary tracking-tight leading-snug line-clamp-2 min-h-[3.25rem] group-hover:text-brand-primary dark:group-hover:text-brand-mint transition-colors">
               {course.name}
             </h3>
 
@@ -144,7 +143,7 @@ const CourseCard = memo(function CourseCard({ course }) {
                   e.stopPropagation();
                   navigate(`/courses/${course._id}/chapters`);
                 }}
-                className="w-full inline-flex items-center justify-center gap-2 py-3 px-4 min-h-[44px] rounded-xl text-xs font-mono font-bold uppercase tracking-wider bg-brand-mint/10 border border-brand-mint/30 text-brand-mint hover:bg-brand-mint hover:text-brand-navy transition-all cursor-pointer shadow-sm"
+                className="w-full inline-flex items-center justify-center gap-2 py-3 px-4 min-h-[44px] rounded-xl text-xs font-mono font-bold uppercase tracking-wider bg-brand-surface-subtle dark:bg-brand-mint/10 border border-emerald-600/30 dark:border-brand-mint/30 text-brand-primary dark:text-brand-mint hover:bg-brand-primary hover:text-white dark:hover:bg-brand-mint dark:hover:text-brand-navy transition-all cursor-pointer shadow-sm"
               >
                 {completed ? (
                   <>

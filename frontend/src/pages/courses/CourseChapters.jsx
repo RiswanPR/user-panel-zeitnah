@@ -12,9 +12,12 @@ import {
 import ChapterCard from "../../components/courses/ChapterCard";
 import CourseTypeBadge from "../../components/courses/CourseTypeBadge";
 import CourseEnquiryModal from "../../components/courses/CourseEnquiryModal";
+import CourseCoverFallback from "../../components/courses/CourseCoverFallback";
+import OptimizedImage from "../../components/ui/OptimizedImage";
 import api from "../../services/api";
 import { useImagePreloader } from "../../hooks/useImagePreloader";
 import { normalizeCurriculum } from "../../utils/courseCurriculum";
+import { getUploadUrl } from "../../utils/courseUi";
 
 function CourseChapters() {
   const { courseId } = useParams();
@@ -167,9 +170,7 @@ function CourseChapters() {
     Math.min(100, Math.max(0, Math.round(learningProgress?.completionPercent || 0)));
   const completedClasses = curriculum?.overallProgress?.completedClasses ??
     (learningProgress?.completedClasses || 0);
-  const imageUrl =
-    course?.coverImage ||
-    "https://placehold.co/1920x1080/0A0D14/FFFFFF?text=Course+Cover";
+  const imageUrl = getUploadUrl(course?.coverImage) || course?.coverImage || "";
 
   // Find next actionable chapter / resume lesson for Continue button
   const nextChapter = (curriculum?.chapters || chapters).find((ch) => !ch.completed && !ch.locked) || chapters[0];
@@ -228,9 +229,13 @@ function CourseChapters() {
             className="relative w-full md:w-5/12 aspect-video shrink-0 rounded-xl overflow-hidden border border-border bg-surface-elevated"
             style={{ aspectRatio: "16 / 9" }}
           >
-            <img
+            <OptimizedImage
               src={imageUrl}
               alt={course.name}
+              eager
+              fetchPriority="high"
+              fallback={<CourseCoverFallback type={course.type} />}
+              containerClassName="h-full w-full"
               className="h-full w-full object-cover"
             />
             <div className="absolute inset-0 bg-gradient-to-t from-black/40 via-transparent to-transparent" />
@@ -250,7 +255,9 @@ function CourseChapters() {
             <div className="space-y-2.5">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-text-muted">
-                  {course.type === "recording" ? "Recorded Course" : "Online Course"}
+                  {String(course.type || "").trim().toLowerCase() === "recording"
+                    ? "Recorded Course"
+                    : "Online Course"}
                 </span>
                 <span className="w-1 h-1 rounded-full bg-border-default" />
                 <span className="text-[10px] font-semibold uppercase tracking-wider text-brand-mint">

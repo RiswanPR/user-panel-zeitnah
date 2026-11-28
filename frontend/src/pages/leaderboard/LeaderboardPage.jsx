@@ -64,7 +64,9 @@ export default function LeaderboardPage() {
   } = useQuery({
     queryKey: ["leaderboard", "position"],
     queryFn: () => leaderboardService.getMyLeaderboardPosition(),
-    staleTime: 1000 * 60, // 1 minute
+    staleTime: 1000 * 60 * 5, // 5 minutes
+    refetchOnMount: false,
+    refetchOnWindowFocus: false,
     enabled: Boolean(currentUserId),
   });
 

@@ -41,6 +41,8 @@ export default function MainLayout({ children }) {
     queryKey: PROFILE_QUERY_KEYS.ME,
     queryFn: coreProfileService.getMyProfile,
     staleTime: 1000 * 60 * 5,
+    refetchOnMount: false,
+    refetchOnWindowFocus: false,
     enabled: Boolean(currentUserId),
     retry: 1,
   });
@@ -50,7 +52,9 @@ export default function MainLayout({ children }) {
   const { data: oppUnreadData } = useQuery({
     queryKey: ["opportunities", "unread-count"],
     queryFn: () => opportunityService.getInboxUnreadCount(),
-    staleTime: 1000 * 60,
+    staleTime: 1000 * 60 * 2,
+    refetchOnMount: false,
+    refetchOnWindowFocus: false,
     enabled: Boolean(currentUserId),
     retry: 1,
   });
@@ -63,7 +67,9 @@ export default function MainLayout({ children }) {
   const { data: position } = useQuery({
     queryKey: ["leaderboard", "position"],
     queryFn: () => leaderboardService.getMyLeaderboardPosition(),
-    staleTime: 1000 * 60 * 2,
+    staleTime: 1000 * 60 * 5,
+    refetchOnMount: false,
+    refetchOnWindowFocus: false,
     enabled: Boolean(currentUserId),
     retry: 1,
   });
@@ -150,11 +156,11 @@ export default function MainLayout({ children }) {
                     />
                   )}
                   <BookOpen
-                    className={`w-5 h-5 relative z-10 transition-colors ${isRouteActive("courses") ? "text-brand-mint" : "text-text-muted"
+                    className={`w-5 h-5 relative z-10 transition-colors ${isRouteActive("courses") ? "text-brand-primary dark:text-brand-mint" : "text-text-muted"
                       }`}
                   />
                   <span
-                    className={`text-[10px] mt-0.5 relative z-10 font-semibold tracking-tight ${isRouteActive("courses") ? "text-brand-mint" : "text-text-faint"
+                    className={`text-[10px] mt-0.5 relative z-10 font-semibold tracking-tight ${isRouteActive("courses") ? "text-brand-primary dark:text-brand-mint" : "text-text-muted"
                       }`}
                   >
                     Courses
@@ -176,11 +182,11 @@ export default function MainLayout({ children }) {
                     />
                   )}
                   <Globe
-                    className={`w-5 h-5 relative z-10 transition-colors ${isRouteActive("community") ? "text-brand-mint" : "text-text-muted"
+                    className={`w-5 h-5 relative z-10 transition-colors ${isRouteActive("community") ? "text-brand-primary dark:text-brand-mint" : "text-text-muted"
                       }`}
                   />
                   <span
-                    className={`text-[10px] mt-0.5 relative z-10 font-semibold tracking-tight ${isRouteActive("community") ? "text-brand-mint" : "text-text-faint"
+                    className={`text-[10px] mt-0.5 relative z-10 font-semibold tracking-tight ${isRouteActive("community") ? "text-brand-primary dark:text-brand-mint" : "text-text-muted"
                       }`}
                   >
                     Community
@@ -202,11 +208,11 @@ export default function MainLayout({ children }) {
                     />
                   )}
                   <Compass
-                    className={`w-5 h-5 relative z-10 transition-colors ${isRouteActive("network") ? "text-brand-mint" : "text-text-muted"
+                    className={`w-5 h-5 relative z-10 transition-colors ${isRouteActive("network") ? "text-brand-primary dark:text-brand-mint" : "text-text-muted"
                       }`}
                   />
                   <span
-                    className={`text-[10px] mt-0.5 relative z-10 font-semibold tracking-tight ${isRouteActive("network") ? "text-brand-mint" : "text-text-faint"
+                    className={`text-[10px] mt-0.5 relative z-10 font-semibold tracking-tight ${isRouteActive("network") ? "text-brand-primary dark:text-brand-mint" : "text-text-muted"
                       }`}
                   >
                     Network
@@ -228,12 +234,12 @@ export default function MainLayout({ children }) {
                     />
                   )}
                   <CareerIcon
-                    className={`w-5 h-5 relative z-10 transition-colors ${isRouteActive(careerItem.key) ? "text-brand-mint" : "text-text-muted"
+                    className={`w-5 h-5 relative z-10 transition-colors ${isRouteActive(careerItem.key) ? "text-brand-primary dark:text-brand-mint" : "text-text-muted"
                       }`}
                     aria-hidden="true"
                   />
                   <span
-                    className={`text-[10px] mt-0.5 relative z-10 font-semibold tracking-tight ${isRouteActive(careerItem.key) ? "text-brand-mint" : "text-text-faint"
+                    className={`text-[10px] mt-0.5 relative z-10 font-semibold tracking-tight ${isRouteActive(careerItem.key) ? "text-brand-primary dark:text-brand-mint" : "text-text-muted"
                       }`}
                   >
                     {careerItem.mobileLabel || careerItem.label}
@@ -247,7 +253,7 @@ export default function MainLayout({ children }) {
                   aria-expanded={isMobileMoreOpen}
                   aria-haspopup="dialog"
                   aria-label="More navigation options"
-                  className={`relative flex flex-col items-center justify-center py-1 px-3 min-h-[46px] min-w-[54px] rounded-xl transition-all focus-ring touch-manipulation cursor-pointer ${isMobileMoreOpen || isMoreRouteActive ? "text-brand-mint font-semibold" : "text-text-muted"
+                  className={`relative flex flex-col items-center justify-center py-1 px-3 min-h-[46px] min-w-[54px] rounded-xl transition-all focus-ring touch-manipulation cursor-pointer ${isMobileMoreOpen || isMoreRouteActive ? "text-brand-primary dark:text-brand-mint font-semibold" : "text-text-muted"
                     }`}
                 >
                   {(isMobileMoreOpen || isMoreRouteActive) && (
@@ -259,7 +265,7 @@ export default function MainLayout({ children }) {
                   )}
                   <div className="relative z-10">
                     <MoreHorizontal
-                      className={`w-5 h-5 transition-colors ${isMobileMoreOpen || isMoreRouteActive ? "text-brand-mint" : "text-text-muted"
+                      className={`w-5 h-5 transition-colors ${isMobileMoreOpen || isMoreRouteActive ? "text-brand-primary dark:text-brand-mint" : "text-text-muted"
                         }`}
                       aria-hidden="true"
                     />
@@ -268,7 +274,7 @@ export default function MainLayout({ children }) {
                     )}
                   </div>
                   <span
-                    className={`text-[10px] mt-0.5 relative z-10 font-semibold tracking-tight ${isMobileMoreOpen || isMoreRouteActive ? "text-brand-mint" : "text-text-faint"
+                    className={`text-[10px] mt-0.5 relative z-10 font-semibold tracking-tight ${isMobileMoreOpen || isMoreRouteActive ? "text-brand-primary dark:text-brand-mint" : "text-text-muted"
                       }`}
                   >
                     More

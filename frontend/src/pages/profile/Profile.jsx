@@ -61,6 +61,9 @@ export default function Profile() {
   } = useQuery({
     queryKey: PROFILE_QUERY_KEYS.ME,
     queryFn: coreProfileService.getMyProfile,
+    staleTime: 1000 * 60 * 5,
+    refetchOnMount: false,
+    refetchOnWindowFocus: false,
   });
 
   const profile = data?.user || data?.profile || data;
@@ -70,6 +73,9 @@ export default function Profile() {
   const { data: myProjects, refetch: refetchProjects } = useQuery({
     queryKey: PROFILE_QUERY_KEYS.PROJECTS_MY,
     queryFn: projectsService.getMyProjects,
+    staleTime: 1000 * 60 * 5,
+    refetchOnMount: false,
+    refetchOnWindowFocus: false,
     enabled: Boolean(profile),
   });
   const projectsList = Array.isArray(myProjects) ? myProjects : [];
@@ -78,6 +84,9 @@ export default function Profile() {
   const { data: recommendationsData } = useQuery({
     queryKey: PROFILE_QUERY_KEYS.RECOMMENDATIONS_MY,
     queryFn: coreProfileService.getRecommendations,
+    staleTime: 1000 * 60 * 5,
+    refetchOnMount: false,
+    refetchOnWindowFocus: false,
     enabled: Boolean(profile),
   });
 
@@ -275,7 +284,7 @@ export default function Profile() {
   const isVerified = Boolean(profile.isVerified);
 
   return (
-    <div className="space-y-6 sm:space-y-8 max-w-7xl mx-auto pb-8 sm:pb-12">
+    <div className="space-y-6 sm:space-y-8 max-w-7xl mx-auto pb-8 sm:pb-12 w-full min-w-0 overflow-x-clip">
       {/* ── 01. UNIFIED PROFILE NAVIGATION ── */}
       <ProfileNav />
 
@@ -295,7 +304,7 @@ export default function Profile() {
       />
 
       {/* ── 03. IN-PAGE SECTION JUMP ANCHORS ── */}
-      <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-1">
+      <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-1 w-full max-w-full min-w-0">
         {[
           { id: "all", label: "Full Profile" },
           { id: "about", label: "Story" },
@@ -401,7 +410,7 @@ export default function Profile() {
         </div>
 
         {/* ── RIGHT STRATEGIC SIDEBAR (4 Cols) ── */}
-        <div className="lg:col-span-4 space-y-6 sm:space-y-8">
+        <div className="lg:col-span-4 space-y-6 sm:space-y-8 min-w-0">
           {/* Profile Strength & Readiness Card */}
           <ProfileCompletionCard completionData={completionData} />
 

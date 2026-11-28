@@ -46,10 +46,58 @@ export class PostService {
     @Optional() private readonly moderationService?: ModerationService,
   ) {}
 
+  private shouldSignS3Value(value: unknown): value is string {
+    return (
+      typeof value === 'string' &&
+      value.trim().length > 0 &&
+      (value.includes('.amazonaws.com') || !value.startsWith('http'))
+    );
+  }
+
+  private async signImageField(
+    value: unknown,
+    cache?: Map<string, Promise<string | undefined>>,
+  ): Promise<string | undefined> {
+    if (!this.signedUrlService || !this.shouldSignS3Value(value)) {
+      return undefined;
+    }
+    // Strip stale ephemeral pre-signed query params before re-signing on read.
+    const cleanUrl = value.trim().split('?')[0];
+    if (cache?.has(cleanUrl)) {
+      return cache.get(cleanUrl);
+    }
+    const signingPromise = this.signedUrlService
+      .generateSignedImageUrl(cleanUrl, 86400 * 7)
+      .catch(() => undefined);
+    cache?.set(cleanUrl, signingPromise);
+    return signingPromise;
+  }
+
+  private async resolveEntityAssets(
+    entity: any,
+    cache: Map<string, Promise<string | undefined>>,
+  ): Promise<void> {
+    if (!entity || typeof entity !== 'object') return;
+    if (entity.organization?.logo) {
+      const signedLogo = await this.signImageField(entity.organization.logo, cache);
+      if (signedLogo) entity.organization.logo = signedLogo;
+    }
+    if (entity.author?.avatar) {
+      const signedAvatar = await this.signImageField(entity.author.avatar, cache);
+      if (signedAvatar) entity.author.avatar = signedAvatar;
+    }
+  }
+
   private async resolveMediaUrls(posts: any[]): Promise<any[]> {
     if (!this.signedUrlService || !Array.isArray(posts)) return posts;
+    const imageCache = new Map<string, Promise<string | undefined>>();
     for (const post of posts) {
       if (!post) continue;
+      await Promise.all([
+        this.resolveEntityAssets(post, imageCache),
+        this.resolveEntityAssets(post.quotedPost, imageCache),
+        this.resolveEntityAssets(post.originalPost, imageCache),
+      ]);
       const mediaList = [
         ...(Array.isArray(post.media) ? post.media : []),
         ...(Array.isArray(post.quotedPost?.media) ? post.quotedPost.media : []),
@@ -58,27 +106,11 @@ export class PostService {
           : []),
       ];
       for (const m of mediaList) {
-        if (
-          m?.url &&
-          (m.url.includes('.amazonaws.com') || !m.url.startsWith('http'))
-        ) {
-          try {
-            // Strip any stale ephemeral query parameters to obtain canonical base S3 key or URL
-            const cleanUrl = m.url.split('?')[0];
-            const signed = await this.signedUrlService.generateSignedImageUrl(
-              cleanUrl,
-              86400 * 7,
-            );
-            if (signed) {
-              m.url = signed;
-            }
-          } catch {}
+        const signedUrl = await this.signImageField(m?.url);
+        if (signedUrl) {
+          m.url = signedUrl;
         }
-        if (
-          m?.processedUrl &&
-          (m.processedUrl.includes('.amazonaws.com') ||
-            !m.processedUrl.startsWith('http'))
-        ) {
+        if (this.shouldSignS3Value(m?.processedUrl)) {
           try {
             const cleanProcessed = m.processedUrl.split('?')[0];
             const signed = await this.signedUrlService.generateSignedVideoUrl(
@@ -90,21 +122,9 @@ export class PostService {
             }
           } catch {}
         }
-        if (
-          m?.posterUrl &&
-          (m.posterUrl.includes('.amazonaws.com') ||
-            !m.posterUrl.startsWith('http'))
-        ) {
-          try {
-            const cleanPoster = m.posterUrl.split('?')[0];
-            const signed = await this.signedUrlService.generateSignedImageUrl(
-              cleanPoster,
-              86400 * 7,
-            );
-            if (signed) {
-              m.posterUrl = signed;
-            }
-          } catch {}
+        const signedPoster = await this.signImageField(m?.posterUrl);
+        if (signedPoster) {
+          m.posterUrl = signedPoster;
         }
       }
     }

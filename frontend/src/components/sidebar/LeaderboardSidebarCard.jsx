@@ -75,7 +75,9 @@ export default function LeaderboardSidebarCard() {
   } = useQuery({
     queryKey: ["leaderboard", "position"],
     queryFn: () => leaderboardService.getMyLeaderboardPosition(),
-    staleTime: 1000 * 60 * 2, // 2 minutes
+    staleTime: 1000 * 60 * 5, // 5 minutes
+    refetchOnMount: false,
+    refetchOnWindowFocus: false,
     enabled: Boolean(currentUserId),
     retry: 1,
   });
@@ -90,11 +92,10 @@ export default function LeaderboardSidebarCard() {
     return (
       <Link
         to="/leaderboard"
-        className={`block w-full p-3 rounded-xl border transition-all duration-200 group focus-ring ${
-          isLeaderboardActive
-            ? "bg-brand-yellow/[0.08] border-brand-yellow/35 text-text-primary"
-            : "bg-surface-elevated border-border hover:bg-surface-card hover:border-border-accent text-text-muted hover:text-text-primary"
-        }`}
+        className={`block w-full p-3 rounded-xl border transition-all duration-200 group focus-ring ${isLeaderboardActive
+          ? "bg-brand-yellow/[0.08] border-brand-yellow/35 text-text-primary"
+          : "bg-surface-elevated border-border hover:bg-surface-card hover:border-border-accent text-text-muted hover:text-text-primary"
+          }`}
         aria-label="View Leaderboard"
       >
         <div className="flex items-center justify-between">
@@ -123,19 +124,17 @@ export default function LeaderboardSidebarCard() {
     <Link
       to="/leaderboard"
       aria-label={`Leaderboard, your current standing is rank ${rank} with ${points.toLocaleString()} XP`}
-      className={`relative block w-full rounded-xl border p-3 transition-all duration-200 group overflow-hidden focus-ring ${
-        isLeaderboardActive
-          ? "border-brand-yellow/35 bg-gradient-to-b from-brand-yellow/[0.04] to-surface-card shadow-[0_0_24px_rgba(234,179,8,0.06)]"
-          : "border-border bg-surface-card hover:border-border-accent hover:shadow-[0_8px_24px_rgba(0,0,0,0.15)]"
-      }`}
+      className={`relative block w-full rounded-xl border p-3 transition-all duration-200 group overflow-hidden focus-ring ${isLeaderboardActive
+        ? "border-brand-yellow/35 bg-gradient-to-b from-brand-yellow/[0.04] to-surface-card shadow-[0_0_24px_rgba(234,179,8,0.06)]"
+        : "border-border bg-surface-card hover:border-border-accent hover:shadow-[0_8px_24px_rgba(0,0,0,0.15)]"
+        }`}
     >
       {/* Subtle top accent line */}
       <div
-        className={`absolute inset-x-0 top-0 h-[1px] ${
-          isLeaderboardActive
-            ? "bg-gradient-to-r from-transparent via-brand-yellow/50 to-transparent"
-            : "bg-gradient-to-r from-transparent via-border to-transparent group-hover:via-brand-yellow/30 transition-all duration-300"
-        }`}
+        className={`absolute inset-x-0 top-0 h-[1px] ${isLeaderboardActive
+          ? "bg-gradient-to-r from-transparent via-brand-yellow/50 to-transparent"
+          : "bg-gradient-to-r from-transparent via-border to-transparent group-hover:via-brand-yellow/30 transition-all duration-300"
+          }`}
       />
 
       {/* ── 1. Header: Trophy + Label + ArrowUpRight ── */}
@@ -160,11 +159,10 @@ export default function LeaderboardSidebarCard() {
       <div className="relative py-2 text-center flex flex-col items-center justify-center">
         {/* Subtle radial depth glow behind rank */}
         <div
-          className={`absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-24 h-24 rounded-full blur-xl pointer-events-none transition-all duration-300 ${
-            isLeaderboardActive
-              ? "bg-brand-yellow/[0.15]"
-              : "bg-brand-yellow/[0.08] group-hover:bg-brand-yellow/[0.15]"
-          }`}
+          className={`absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-24 h-24 rounded-full blur-xl pointer-events-none transition-all duration-300 ${isLeaderboardActive
+            ? "bg-brand-yellow/[0.15]"
+            : "bg-brand-yellow/[0.08] group-hover:bg-brand-yellow/[0.15]"
+            }`}
         />
 
         <p className="text-[9px] font-bold uppercase tracking-[0.18em] text-text-muted relative z-10 leading-none mb-1">

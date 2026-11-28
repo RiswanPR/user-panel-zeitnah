@@ -306,6 +306,54 @@ export class AuthService {
     };
   }
 
+  private async verifyReviewOtpOrThrow(
+    user: UserDocument,
+    candidateOtp: string,
+    reviewOtpHash: string,
+  ): Promise<void> {
+    const MAX_OTP_ATTEMPTS = 5;
+    const currentAttempts = Number(user.otpAttempts || 0);
+
+    if (currentAttempts >= MAX_OTP_ATTEMPTS) {
+      throw new UnauthorizedException(
+        'Too many invalid OTP attempts. Please request a new OTP.',
+      );
+    }
+
+    const isReviewOtpValid = await bcrypt.compare(candidateOtp, reviewOtpHash);
+    if (!isReviewOtpValid) {
+      const nextAttempts = currentAttempts + 1;
+      user.otpAttempts = nextAttempts;
+
+      await this.userModel.updateOne(
+        { _id: user._id },
+        { $set: { otpAttempts: nextAttempts } },
+      );
+
+      this.logAuthEvent('APP_REVIEW_OTP_INVALID', {
+        userId: user._id.toString(),
+        email: user.email,
+        attempt: nextAttempts,
+      });
+
+      if (nextAttempts >= MAX_OTP_ATTEMPTS) {
+        throw new UnauthorizedException(
+          'Too many invalid OTP attempts. Please request a new OTP.',
+        );
+      }
+
+      throw new UnauthorizedException('Invalid OTP');
+    }
+
+    if (currentAttempts > 0) {
+      user.otpAttempts = 0;
+      await this.userModel.updateOne(
+        { _id: user._id },
+        { $set: { otpAttempts: 0 } },
+      );
+    }
+  }
+
   private async verifyUserOtpOrThrow(
     user: UserDocument,
     candidateOtp: string,
@@ -921,15 +969,30 @@ export class AuthService {
     const configuredEmail = (process.env.APP_REVIEW_EMAIL || '')
       .trim()
       .toLowerCase();
-    if (!configuredEmail) {
+    if (!configuredEmail || configuredEmail.includes('*')) {
       return false;
     }
     const configuredHash = (process.env.APP_REVIEW_OTP_HASH || '').trim();
-    if (!configuredHash) {
+    if (!configuredHash || !configuredHash.startsWith('$2') || configuredHash.length < 55) {
       return false;
     }
     const normalizedEmail = email.trim().toLowerCase();
-    return normalizedEmail === configuredEmail;
+    if (normalizedEmail !== configuredEmail) {
+      return false;
+    }
+
+    const allowlistRaw = (process.env.APP_REVIEW_ALLOWED_EMAILS || '').trim();
+    if (allowlistRaw) {
+      const allowlist = allowlistRaw
+        .split(',')
+        .map((entry) => entry.trim().toLowerCase())
+        .filter((entry) => Boolean(entry) && !entry.includes('*'));
+      if (!allowlist.includes(normalizedEmail)) {
+        return false;
+      }
+    }
+
+    return true;
   }
 
   // ==================================================
@@ -1020,6 +1083,14 @@ export class AuthService {
             'Could not assign a valid username to your account. Please contact support.',
           );
         }
+      }
+
+      if (Number(user.otpAttempts || 0) > 0) {
+        user.otpAttempts = 0;
+        await this.userModel.updateOne(
+          { _id: user._id },
+          { $set: { otpAttempts: 0 } },
+        );
       }
 
       await this.auditLogsService.record({
@@ -1166,14 +1237,7 @@ export class AuthService {
         throw new UnauthorizedException('Review authentication unavailable');
       }
 
-      const isReviewOtpValid = await bcrypt.compare(data.otp, reviewOtpHash);
-      if (!isReviewOtpValid) {
-        this.logAuthEvent('APP_REVIEW_OTP_INVALID', {
-          userId: user._id.toString(),
-          email,
-        });
-        throw new UnauthorizedException('Invalid OTP');
-      }
+      await this.verifyReviewOtpOrThrow(user, data.otp, reviewOtpHash);
 
       await this.auditLogsService.record({
         actor: user._id,

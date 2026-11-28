@@ -92,10 +92,12 @@ api.interceptors.request.use(async (config) => {
 
   // Proactive token refresh: if access token is expired and a session exists
   // (refresh token on native, or HttpOnly cookie session on web), refresh before dispatching
-  const canAttemptRefresh = Boolean(
-    storage.getRefreshToken() ||
-    (!storage.isNativeApp() && (storage.getSessionExpiresAt() || storage.getAccessToken())),
+  const sessionExpiresAt = storage.getSessionExpiresAt();
+  const hasValidWebSession = Boolean(
+    !storage.isNativeApp() &&
+    (storage.getAccessToken() || (sessionExpiresAt && Date.now() < new Date(sessionExpiresAt).getTime())),
   );
+  const canAttemptRefresh = Boolean(storage.getRefreshToken() || hasValidWebSession);
   if (!isRefreshExempt && storage.isAccessTokenExpired() && canAttemptRefresh) {
     try {
       await getRefreshedToken();

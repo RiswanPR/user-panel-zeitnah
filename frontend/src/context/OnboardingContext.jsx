@@ -299,3 +299,7 @@ export function useOnboarding() {
   }
   return context;
 }
+
+export function useOptionalOnboarding() {
+  return useContext(OnboardingContext);
+}

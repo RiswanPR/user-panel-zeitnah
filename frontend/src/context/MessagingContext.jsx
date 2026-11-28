@@ -49,7 +49,8 @@ export const MessagingProvider = ({ children }) => {
     queryKey: ['messages', 'unread-counts'],
     queryFn: messagingService.getUnreadCounts,
     enabled: Boolean(currentUserId && !loading),
-    staleTime: 1000 * 15,
+    staleTime: 1000 * 60 * 2, // 2 minutes (updated via real-time messaging socket)
+    refetchOnMount: false,
     refetchOnWindowFocus: false,
     retry: 1,
   });
@@ -68,8 +69,8 @@ export const MessagingProvider = ({ children }) => {
       const baseURL = import.meta.env.VITE_API_BASE_URL
         ? import.meta.env.VITE_API_BASE_URL.replace(/\/api\/?$/, '')
         : typeof window !== 'undefined' && window.location.origin
-        ? window.location.origin
-        : 'https://zeitnahacademy.com';
+          ? window.location.origin
+          : 'https://zeitnahacademy.com';
 
       newSocket = io(`${baseURL}/messages`, {
         path: '/api/socket.io/',

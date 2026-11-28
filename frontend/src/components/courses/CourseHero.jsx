@@ -166,7 +166,7 @@ const CourseHero = memo(function CourseHero({
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.6, delay: 0.35, ease: easePremium }}
-          className="flex flex-col sm:flex-row lg:flex-col gap-4 shrink-0 lg:min-w-[320px]"
+          className="flex flex-col sm:flex-row lg:flex-col gap-4 shrink-0 lg:min-w-[360px]"
         >
           {/* Real Metrics Telemetry Blocks */}
           {!loading && (
@@ -195,11 +195,11 @@ const CourseHero = memo(function CourseHero({
                   key={item.label}
                   className="rounded-2xl border border-border/80 bg-white/90 dark:bg-surface-elevated backdrop-blur-xs p-3.5 sm:p-4 flex flex-col justify-between transition-all duration-300 hover:border-emerald-600/40 dark:hover:border-brand-mint/25 hover:shadow-sm hover:-translate-y-0.5 group"
                 >
-                  <div className="flex items-center justify-between mb-2">
-                    <span className="text-[9px] sm:text-[10px] font-mono font-bold tracking-[0.18em] text-text-muted">
+                  <div className="flex items-center justify-between gap-2 mb-2.5">
+                    <span className="text-[9px] sm:text-[10px] font-mono font-bold tracking-[0.12em] sm:tracking-[0.14em] text-text-muted">
                       {item.label}
                     </span>
-                    <item.icon className={`w-3.5 h-3.5 ${item.accent} opacity-80 group-hover:opacity-100 transition-opacity`} />
+                    <item.icon className={`w-3.5 h-3.5 shrink-0 ${item.accent} opacity-80 group-hover:opacity-100 transition-opacity`} />
                   </div>
                   <p className="font-heading font-extrabold text-2xl sm:text-3xl text-text-primary tracking-tight font-mono">
                     {item.value}

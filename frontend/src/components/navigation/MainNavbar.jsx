@@ -597,7 +597,7 @@ export default function MainNavbar({
                     </span>
                   ) : (
                     <span
-                      className="hidden lg:inline font-mono text-text-faint"
+                      className="hidden lg:inline font-mono text-text-muted"
                       style={{ fontSize: "11px" }}
                     >
                       Rank
@@ -645,21 +645,21 @@ export default function MainNavbar({
                           name={currentUserName || "Account"}
                           size="xxs"
                           shape="circle"
-                          className="!w-7 !h-7 border-[1.5px] border-brand-mint/30 shadow-sm"
+                          className="!w-7 !h-7 border-[1.5px] border-brand-navy/25 dark:border-brand-mint/30 shadow-sm"
                         />
                       </div>
                     )}
 
                     {/* Name — only at wide screens */}
                     <span
-                      className="hidden xl:block max-w-[80px] truncate text-left transition-colors duration-150 text-text-secondary group-hover:text-text-primary"
+                      className="hidden xl:block max-w-[135px] 2xl:max-w-[180px] truncate text-left transition-colors duration-150 text-text-secondary group-hover:text-text-primary"
                       style={{ fontSize: "12px", fontWeight: 500 }}
                     >
                       {isBusinessMode && business ? business.name : (currentUserName || "Account")}
                     </span>
 
                     <ChevronDown
-                      className={`hidden xl:block transition-transform duration-200 ${isProfileOpen ? "rotate-180" : ""} text-text-faint`}
+                      className={`hidden xl:block transition-transform duration-200 ${isProfileOpen ? "rotate-180" : ""} text-text-muted`}
                       style={{ width: "11px", height: "11px" }}
                       aria-hidden="true"
                     />

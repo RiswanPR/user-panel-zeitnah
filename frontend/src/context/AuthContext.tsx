@@ -10,6 +10,7 @@ import queryClient from "../services/queryClient";
 import nativeNotifications from "../native/notifications";
 import LogoutConfirmModal from "../components/common/LogoutConfirmModal";
 import { normalizeUserRole } from "../utils/roleNavigation";
+import { PROFILE_QUERY_KEYS } from "../services/coreProfileService";
 
 export interface AuthUser {
   id?: string;
@@ -89,7 +90,11 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
         let token = storage.getAccessToken();
 
         // If access token is missing or expired, attempt refresh via native token or web HttpOnly cookie
-        const hasWebSession = !storage.isNativeApp() && Boolean(storage.getSessionExpiresAt());
+        const sessionExpiresAt = storage.getSessionExpiresAt();
+        const hasValidSessionMarker = Boolean(
+          sessionExpiresAt && Date.now() < new Date(sessionExpiresAt).getTime()
+        );
+        const hasWebSession = !storage.isNativeApp() && hasValidSessionMarker;
         if ((!token || storage.isAccessTokenExpired()) && (storage.getRefreshToken() || hasWebSession)) {
           try {
             token = await getRefreshedToken();
@@ -107,16 +112,24 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
           return;
         }
 
-        // Authoritative user profile hydration via /auth/me
-        const res = await api.get("/auth/me");
+        // Authoritative user profile hydration via /auth/me (cached to avoid route-mount bursts)
+        const authData = await queryClient.fetchQuery({
+          queryKey: ["auth", "me"],
+          queryFn: async () => (await api.get("/auth/me")).data,
+          staleTime: 1000 * 60 * 5,
+        });
         if (mounted) {
-          const authUser = res.data?.user;
+          const authUser = authData?.user;
           if (authUser) {
             authUser.primaryRole = normalizeUserRole(authUser);
-            // Enrich with authoritative profile data (signed avatar, name, username)
+            // Enrich with authoritative profile data (shared cache with MainLayout & /profile)
             try {
-              const profileRes = await api.get("/profile/me");
-              const profileUser = profileRes.data?.user || profileRes.data?.profile;
+              const profileData = await queryClient.fetchQuery({
+                queryKey: PROFILE_QUERY_KEYS.ME,
+                queryFn: async () => (await api.get("/profile/me")).data,
+                staleTime: 1000 * 60 * 5,
+              });
+              const profileUser = profileData?.user || profileData?.profile;
               if (profileUser) {
                 if (profileUser.avatar) authUser.avatar = profileUser.avatar;
                 else if (profileUser.profilePicture) authUser.avatar = profileUser.profilePicture;

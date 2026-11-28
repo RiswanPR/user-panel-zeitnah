@@ -78,6 +78,7 @@ function ChapterCard({ chapter, index, onOpen }) {
           <OptimizedImage
             src={getUploadUrl(chapter.coverImage) || chapter.coverImage}
             alt={chapter.title}
+            fallback={null}
             containerClassName="w-full h-full"
             className="w-full h-full object-cover opacity-10 transition-transform duration-700 group-hover:scale-105 group-hover:opacity-15"
           />

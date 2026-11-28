@@ -74,6 +74,9 @@ export default function ManageBusiness() {
   } = useQuery({
     queryKey: ['my-businesses'],
     queryFn: () => organizationService.getMyOrganizations(),
+    staleTime: 1000 * 60 * 5,
+    refetchOnMount: false,
+    refetchOnWindowFocus: false,
   });
 
   // Select first business if none selected

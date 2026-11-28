@@ -13,7 +13,9 @@ export function usePlatformAnnouncements() {
     queryKey: ['platform-announcements'],
     queryFn: () => announcementsApi.getPlatformAnnouncements(),
     enabled: Boolean(currentUserId && !isAuthLoading),
-    staleTime: 1000 * 60 * 2, // 2 minutes
+    staleTime: 1000 * 60 * 5, // 5 minutes
+    refetchOnMount: false,
+    refetchOnWindowFocus: false,
   });
 
   const dismissMutation = useMutation({

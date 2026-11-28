@@ -2,10 +2,13 @@ import { useState, useEffect } from "react";
 import { Link } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import { Cookie, ShieldCheck, Check, Settings, X, ChevronRight, Lock } from "lucide-react";
+import { useOptionalOnboarding } from "../../context/OnboardingContext";
 
 const CONSENT_KEY = "zeitnah_cookie_consent";
 
 export default function CookieConsentBanner() {
+  const onboarding = useOptionalOnboarding();
+  const isOnboardingOpen = Boolean(onboarding?.isOpen);
   const [isVisible, setIsVisible] = useState(false);
   const [showPreferencesModal, setShowPreferencesModal] = useState(false);
   const [preferences, setPreferences] = useState({
@@ -17,7 +20,11 @@ export default function CookieConsentBanner() {
   useEffect(() => {
     const savedConsent = localStorage.getItem(CONSENT_KEY);
     if (!savedConsent) {
-      // Delay showing slightly for a smooth load transition
+      if (isOnboardingOpen) {
+        setIsVisible(false);
+        return undefined;
+      }
+      // Delay showing slightly for a smooth load transition after onboarding clears
       const timer = setTimeout(() => setIsVisible(true), 1200);
       return () => clearTimeout(timer);
     } else {
@@ -27,10 +34,12 @@ export default function CookieConsentBanner() {
           setPreferences((prev) => ({ ...prev, ...parsed.preferences }));
         }
       } catch (e) {
-        setIsVisible(true);
+        if (!isOnboardingOpen) {
+          setIsVisible(true);
+        }
       }
     }
-  }, []);
+  }, [isOnboardingOpen]);
 
   const saveConsent = (updatedPreferences) => {
     const consentPayload = {
@@ -56,7 +65,7 @@ export default function CookieConsentBanner() {
     saveConsent(preferences);
   };
 
-  if (!isVisible && !showPreferencesModal) return null;
+  if (isOnboardingOpen || (!isVisible && !showPreferencesModal)) return null;
 
   return (
     <>
@@ -68,19 +77,19 @@ export default function CookieConsentBanner() {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 50, scale: 0.95 }}
             transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
-            className="fixed bottom-4 left-4 right-4 md:left-6 md:right-auto md:max-w-xl z-50 pointer-events-auto"
+            className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))] md:bottom-4 left-3 right-3 md:left-6 md:right-auto md:max-w-xl z-40 md:z-50 pointer-events-auto"
           >
-            <div className="relative overflow-hidden rounded-2xl border border-border bg-surface-card/95 backdrop-blur-xl p-5 shadow-2xl shadow-black/40">
+            <div className="relative overflow-hidden rounded-2xl border border-border bg-surface-card/95 backdrop-blur-xl p-3.5 sm:p-5 shadow-2xl shadow-black/40">
               {/* Gradient border accent */}
               <div className="absolute top-0 left-0 right-0 h-0.5 bg-gradient-to-r from-brand-mint via-brand-yellow to-brand-mint" />
 
-              <div className="flex flex-col sm:flex-row items-start gap-4">
-                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-brand-mint/10 border border-brand-mint/20 text-brand-mint shadow-inner">
+              <div className="flex flex-col sm:flex-row items-start gap-3 sm:gap-4">
+                <div className="hidden sm:flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-brand-mint/10 border border-brand-mint/20 text-brand-mint shadow-inner">
                   <Cookie className="w-5 h-5" />
                 </div>
 
-                <div className="flex-1 space-y-1.5 min-w-0">
-                  <div className="flex items-center gap-2">
+                <div className="flex-1 space-y-1.5 min-w-0 w-full">
+                  <div className="flex flex-wrap items-center gap-2">
                     <h3 className="text-sm font-heading font-bold text-text-primary tracking-wide">
                       We value your privacy
                     </h3>
@@ -95,25 +104,25 @@ export default function CookieConsentBanner() {
                     </Link>.
                   </p>
 
-                  <div className="pt-2 flex flex-wrap items-center gap-2">
+                  <div className="pt-1.5 sm:pt-2 flex flex-wrap items-center gap-2">
                     <button
                       type="button"
                       onClick={handleAcceptAll}
-                      className="px-4 py-2 rounded-xl bg-brand-mint text-bg-dark font-bold text-xs shadow-md shadow-brand-mint/20 hover:bg-brand-mint/90 hover:scale-[1.02] active:scale-[0.98] transition-all cursor-pointer"
+                      className="px-3.5 sm:px-4 py-2 rounded-xl bg-brand-mint text-bg-dark font-bold text-xs shadow-md shadow-brand-mint/20 hover:bg-brand-mint/90 hover:scale-[1.02] active:scale-[0.98] transition-all cursor-pointer"
                     >
                       Accept All
                     </button>
                     <button
                       type="button"
                       onClick={handleRejectNonEssential}
-                      className="px-3.5 py-2 rounded-xl bg-surface-elevated border border-border hover:bg-surface text-text-primary font-semibold text-xs transition-all cursor-pointer"
+                      className="px-3 sm:px-3.5 py-2 rounded-xl bg-surface-elevated border border-border hover:bg-surface text-text-primary font-semibold text-xs transition-all cursor-pointer"
                     >
                       Essential Only
                     </button>
                     <button
                       type="button"
                       onClick={() => setShowPreferencesModal(true)}
-                      className="px-3.5 py-2 rounded-xl text-text-muted hover:text-text-primary font-semibold text-xs flex items-center gap-1 transition-all cursor-pointer ml-auto"
+                      className="px-2.5 sm:px-3.5 py-2 rounded-xl text-text-muted hover:text-text-primary font-semibold text-xs flex items-center gap-1 transition-all cursor-pointer ml-auto"
                     >
                       <Settings className="w-3.5 h-3.5" /> Customize
                     </button>

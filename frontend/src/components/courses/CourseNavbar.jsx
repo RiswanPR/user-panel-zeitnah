@@ -152,17 +152,17 @@ const CourseNavbar = memo(function CourseNavbar({
           </button>
 
           {/* Mobile Search */}
-          <div className="relative flex-1">
-            <div className="absolute inset-y-0 left-3.5 flex items-center pointer-events-none text-text-muted">
+          <div className="relative flex-1 min-w-0">
+            <div className="absolute inset-y-0 left-3 flex items-center pointer-events-none text-text-muted">
               <Search className="w-4 h-4" />
             </div>
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search by course title..."
+              placeholder="Search courses..."
               aria-label="Search by course title"
-              className="w-full h-12 bg-surface-card border border-border focus:border-brand-mint/50 rounded-2xl pl-10 pr-9 text-xs font-mono text-text-primary placeholder:text-text-muted transition-all outline-none focus-ring shadow-inner min-h-[44px]"
+              className="w-full h-12 bg-surface-card border border-border focus:border-brand-mint/50 rounded-2xl pl-9 pr-8 text-xs font-mono text-text-primary placeholder:text-text-muted transition-all outline-none focus-ring shadow-inner min-h-[44px]"
             />
             {search && (
               <button

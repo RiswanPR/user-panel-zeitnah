@@ -41,6 +41,51 @@ async function bootstrap(): Promise<void> {
   app.use(
     helmet({
       crossOriginResourcePolicy: false,
+      frameguard: { action: 'sameorigin' },
+      referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
+      hsts: {
+        maxAge: 31536000,
+        includeSubDomains: true,
+      },
+      contentSecurityPolicy: {
+        directives: {
+          defaultSrc: ["'self'"],
+          baseUri: ["'self'"],
+          frameAncestors: ["'self'"],
+          frameSrc: [
+            "'self'",
+            'https://player.vdocipher.com',
+            'https://*.vdocipher.com',
+          ],
+          imgSrc: [
+            "'self'",
+            'data:',
+            'blob:',
+            'https://*.amazonaws.com',
+            'https://*.vdocipher.com',
+            'https://cdn01.vdocipher.com',
+          ],
+          mediaSrc: [
+            "'self'",
+            'blob:',
+            'https://*.amazonaws.com',
+            'https://*.vdocipher.com',
+          ],
+          connectSrc: [
+            "'self'",
+            'wss:',
+            'https://*.amazonaws.com',
+            'https://player.vdocipher.com',
+            'https://*.vdocipher.com',
+          ],
+          fontSrc: ["'self'", 'https:', 'data:'],
+          scriptSrc: ["'self'"],
+          scriptSrcAttr: ["'none'"],
+          styleSrc: ["'self'", 'https:', "'unsafe-inline'"],
+          objectSrc: ["'none'"],
+          upgradeInsecureRequests: [],
+        },
+      },
     }),
   );
 

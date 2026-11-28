@@ -222,9 +222,9 @@ export function normalizeCurriculum({
     return normalizedChapter;
   });
 
-  // Calculate overall course progress
+  // Calculate overall course progress — prefer authoritative loaded chapter sum when available
   const serverProg = course?.learningProgress;
-  const overallTotal = serverProg?.totalClasses || totalCourseClasses;
+  const overallTotal = totalCourseClasses > 0 ? totalCourseClasses : (serverProg?.totalClasses || 0);
   const overallCompleted = serverProg?.completedClasses || completedCourseClasses;
   const overallWatched = serverProg?.watchedClasses || watchedCourseClasses;
   const overallPercent = Math.min(

@@ -91,8 +91,10 @@ class StorageService {
 
     if (this.isBrowser) {
       try {
-        // Security: never retain refresh tokens in web localStorage (rely on HttpOnly cookies on web)
+        // Security: never retain bearer access or refresh tokens in web localStorage
+        // (web relies on HttpOnly cookies + in-memory access tokens hydrated on load)
         if (!this.isNative) {
+          window.localStorage.removeItem(STORAGE_KEYS.TOKEN);
           window.localStorage.removeItem(STORAGE_KEYS.REFRESH_TOKEN);
         }
 
@@ -100,20 +102,24 @@ class StorageService {
         for (let i = 0; i < window.localStorage.length; i++) {
           const key = window.localStorage.key(i);
           if (key) {
-            if (!this.isNative && key === STORAGE_KEYS.REFRESH_TOKEN) continue;
+            if (!this.isNative && this.isMemoryOnlyAuthKey(key)) continue;
             const val = window.localStorage.getItem(key);
             if (val !== null) memoryCache.set(key, val);
           }
         }
 
-        // Cross-tab synchronization: keep memory cache updated when tokens/keys change in other tabs
+        // Cross-tab synchronization: keep memory cache updated when keys change in other tabs
         window.addEventListener('storage', (event: StorageEvent) => {
           if (!event.key) {
             memoryCache.clear();
             return;
           }
-          if (!this.isNative && event.key === STORAGE_KEYS.REFRESH_TOKEN) {
+          if (!this.isNative && this.isMemoryOnlyAuthKey(event.key)) {
             return;
+          }
+          if (event.key === STORAGE_KEYS.SESSION_EXPIRES_AT && event.newValue === null) {
+            memoryCache.delete(STORAGE_KEYS.TOKEN);
+            memoryCache.delete(STORAGE_KEYS.REFRESH_TOKEN);
           }
           if (event.newValue === null) {
             memoryCache.delete(event.key);
@@ -146,9 +152,16 @@ class StorageService {
     }
   }
 
+  private isMemoryOnlyAuthKey(key: string): boolean {
+    return key === STORAGE_KEYS.TOKEN || key === STORAGE_KEYS.REFRESH_TOKEN;
+  }
+
   // ── Generic Key-Value Operations ──
 
   public getItem(key: string): string | null {
+    if (!this.isNative && this.isMemoryOnlyAuthKey(key)) {
+      return memoryCache.get(key) || null;
+    }
     if (this.isBrowser) {
       try {
         const val = window.localStorage.getItem(key);
@@ -168,6 +181,16 @@ class StorageService {
 
   public setItem(key: string, value: string): void {
     memoryCache.set(key, value);
+    if (!this.isNative && this.isMemoryOnlyAuthKey(key)) {
+      if (this.isBrowser) {
+        try {
+          window.localStorage.removeItem(key);
+        } catch {
+          // Ignore storage error
+        }
+      }
+      return;
+    }
     if (this.isBrowser) {
       try {
         window.localStorage.setItem(key, value);
@@ -201,10 +224,24 @@ class StorageService {
   // ── Token Management ──
 
   public getAccessToken(): string | null {
+    if (!this.isNative) {
+      return memoryCache.get(STORAGE_KEYS.TOKEN) || null;
+    }
     return this.getItem(STORAGE_KEYS.TOKEN);
   }
 
   public setAccessToken(token: string): void {
+    if (!this.isNative) {
+      memoryCache.set(STORAGE_KEYS.TOKEN, token);
+      if (this.isBrowser) {
+        try {
+          window.localStorage.removeItem(STORAGE_KEYS.TOKEN);
+        } catch {
+          // Ignore storage error
+        }
+      }
+      return;
+    }
     this.setItem(STORAGE_KEYS.TOKEN, token);
   }
 

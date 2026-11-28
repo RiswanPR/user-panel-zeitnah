@@ -42,20 +42,77 @@ export class AuthController {
     @Optional() private readonly signedUrlService?: SignedUrlService,
   ) { }
 
-  private getAuthCookieOptions() {
+  private isHttpsRequest(req?: Request): boolean {
+    if (!req) return false;
+    if ((req as any).secure || req.protocol === 'https') {
+      return true;
+    }
+
+    const forwardedProto = this.getHeaderValue(req, 'x-forwarded-proto');
+    if (
+      forwardedProto &&
+      forwardedProto
+        .split(',')
+        .some((proto) => proto.trim().toLowerCase() === 'https')
+    ) {
+      return true;
+    }
+
+    const originOrReferer =
+      this.getHeaderValue(req, 'origin') ||
+      this.getHeaderValue(req, 'referer') ||
+      '';
+    return originOrReferer.trim().toLowerCase().startsWith('https://');
+  }
+
+  private getAuthCookieOptions(req?: Request) {
     const isProduction = process.env.NODE_ENV === 'production';
+    const isHttps = isProduction || this.isHttpsRequest(req);
     const cookieDomain = process.env.COOKIE_DOMAIN || undefined;
+
+    const rawSameSite = (process.env.COOKIE_SAMESITE || '')
+      .trim()
+      .toLowerCase();
+    let sameSite: 'lax' | 'strict' | 'none' = 'lax';
+    if (rawSameSite === 'none' && isHttps) {
+      sameSite = 'none';
+    } else if (rawSameSite === 'strict') {
+      sameSite = 'strict';
+    } else if (rawSameSite === 'lax') {
+      sameSite = 'lax';
+    } else if (isHttps && req) {
+      const originHeader = this.getHeaderValue(req, 'origin') || '';
+      const hostHeader = (this.getHeaderValue(req, 'host') || '').toLowerCase();
+      try {
+        const originHost = originHeader
+          ? new URL(originHeader).host.toLowerCase()
+          : '';
+        if (originHost && hostHeader && originHost !== hostHeader) {
+          sameSite = 'none';
+        }
+      } catch {
+        // Keep safer default 'lax' on malformed origin
+      }
+    } else if (isProduction && process.env.COOKIE_CROSS_SITE === 'true') {
+      sameSite = 'none';
+    }
+
     return {
       httpOnly: true,
-      secure: isProduction,
-      sameSite: isProduction ? ('none' as const) : ('lax' as const),
+      secure: isHttps,
+      sameSite,
       path: '/',
-      ...(isProduction && cookieDomain ? { domain: cookieDomain } : {}),
+      ...(isHttps && cookieDomain ? { domain: cookieDomain } : {}),
     };
   }
 
-  private setAuthCookies(res: Response, token?: string, refreshToken?: string) {
-    const cookieOptions = this.getAuthCookieOptions();
+  private setAuthCookies(
+    res: Response,
+    token?: string,
+    refreshToken?: string,
+    req?: Request,
+  ) {
+    const cookieOptions = this.getAuthCookieOptions(req);
     const NINETY_DAYS_MS = 90 * 24 * 60 * 60 * 1000;
     const FIFTEEN_MINUTES_MS = 15 * 60 * 1000;
     const refreshTokenMaxAge =
@@ -78,13 +135,16 @@ export class AuthController {
     }
   }
 
-  private clearAuthCookies(res: Response) {
-    const cookieOptions = this.getAuthCookieOptions();
+  private clearAuthCookies(res: Response, req?: Request) {
+    const cookieOptions = this.getAuthCookieOptions(req);
     res.clearCookie('token', cookieOptions);
     res.clearCookie('refreshToken', cookieOptions);
   }
 
   private getHeaderValue(req: Request, headerName: string) {
+    if (!req?.headers) {
+      return undefined;
+    }
     const value = req.headers[headerName.toLowerCase()];
 
     return Array.isArray(value) ? value[0] : value;
@@ -167,6 +227,7 @@ export class AuthController {
         res,
         result.token || result.accessToken,
         result.refreshToken,
+        req,
       );
     }
 
@@ -217,6 +278,7 @@ export class AuthController {
         res,
         result.token || result.accessToken,
         result.refreshToken,
+        req,
       );
     }
 
@@ -252,6 +314,7 @@ export class AuthController {
         res,
         result.accessToken || result.token,
         result.refreshToken,
+        req,
       );
     }
 
@@ -314,7 +377,7 @@ export class AuthController {
     @Req() req: AuthenticatedRequest,
     @Res({ passthrough: true }) res: Response,
   ) {
-    this.clearAuthCookies(res);
+    this.clearAuthCookies(res, req);
     return this.authService.logout(req.user);
   }
 }

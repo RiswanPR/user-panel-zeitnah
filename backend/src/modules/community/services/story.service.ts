@@ -29,7 +29,7 @@ export class StoryService {
     @Optional()
     private readonly communityIdempotencyService?: CommunityIdempotencyService,
     @Optional() private readonly organizationsService?: OrganizationsService,
-  ) {}
+  ) { }
 
   private async resolveStoryMedia(
     story: any,
@@ -51,7 +51,7 @@ export class StoryService {
               86400 * 7,
             );
             if (signed) m.url = signed;
-          } catch {}
+          } catch { }
         }
       }
     }
@@ -69,31 +69,37 @@ export class StoryService {
           86400 * 7,
         );
         if (signed) story.mediaUrl = signed;
-      } catch {}
+      } catch { }
     }
 
-    // Resolve author avatar if present and an S3 key or relative/unresolved S3 URL
-    if (
-      story.author?.avatar &&
-      typeof story.author.avatar === 'string' &&
-      (story.author.avatar.includes('.amazonaws.com') ||
-        !story.author.avatar.startsWith('http'))
-    ) {
-      try {
-        const cleanAvatar = story.author.avatar.split('?')[0];
-        if (avatarCache && avatarCache.has(cleanAvatar)) {
-          story.author.avatar = avatarCache.get(cleanAvatar);
-        } else {
-          const signed = await this.signedUrlService.generateSignedImageUrl(
-            cleanAvatar,
-            86400 * 7,
-          );
-          if (signed) {
-            story.author.avatar = signed;
-            if (avatarCache) avatarCache.set(cleanAvatar, signed);
+    // Resolve author avatar and organization logo if present and an S3 key or unresolved S3 URL
+    const imageFields: Array<{ container: any; key: 'avatar' | 'logo' }> = [
+      { container: story.author, key: 'avatar' },
+      { container: story.organization, key: 'logo' },
+    ];
+    for (const { container, key } of imageFields) {
+      const value = container?.[key];
+      if (
+        value &&
+        typeof value === 'string' &&
+        (value.includes('.amazonaws.com') || !value.startsWith('http'))
+      ) {
+        try {
+          const cleanUrl = value.split('?')[0];
+          if (avatarCache && avatarCache.has(cleanUrl)) {
+            container[key] = avatarCache.get(cleanUrl);
+          } else {
+            const signed = await this.signedUrlService.generateSignedImageUrl(
+              cleanUrl,
+              86400 * 7,
+            );
+            if (signed) {
+              container[key] = signed;
+              if (avatarCache) avatarCache.set(cleanUrl, signed);
+            }
           }
-        }
-      } catch {}
+        } catch { }
+      }
     }
   }
 

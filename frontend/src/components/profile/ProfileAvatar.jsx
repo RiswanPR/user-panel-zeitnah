@@ -106,12 +106,12 @@ export default function ProfileAvatar({
     explicitInitials ||
     (name
       ? name
-          .split(" ")
-          .filter(Boolean)
-          .map((p) => p[0])
-          .slice(0, 2)
-          .join("")
-          .toUpperCase()
+        .split(" ")
+        .filter(Boolean)
+        .map((p) => p[0])
+        .slice(0, 2)
+        .join("")
+        .toUpperCase()
       : "ZU");
 
   const normalizedAvailability = normalizeAvailability(availability);
@@ -144,7 +144,7 @@ export default function ProfileAvatar({
     <div className={`relative shrink-0 select-none ${containerClassName}`}>
       {/* ── Main Avatar Surface ── */}
       <div
-        className={`relative overflow-hidden isolate bg-surface-elevated border border-border flex items-center justify-center transition-all ${sizeConfig.container} ${isCircle ? "rounded-full aspect-square shrink-0" : sizeConfig.rounded} ${ringClasses} ${className}`}
+        className={`relative overflow-hidden isolate bg-brand-navy dark:bg-surface-elevated border border-border flex items-center justify-center transition-all ${sizeConfig.container} ${isCircle ? "rounded-full aspect-square shrink-0" : sizeConfig.rounded} ${ringClasses} ${className}`}
         style={isCircle ? { aspectRatio: "1 / 1", borderRadius: "50%" } : undefined}
       >
         {/* Base Fallback Initials (Always rendered underneath so avatar is never a black void during load or on error) */}

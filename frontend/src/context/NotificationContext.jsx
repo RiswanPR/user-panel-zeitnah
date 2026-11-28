@@ -24,7 +24,8 @@ export const NotificationProvider = ({ children }) => {
     queryKey: ['notifications', 'unread-count'],
     queryFn: notificationService.getUnreadCount,
     enabled: Boolean(currentUserId && !loading),
-    staleTime: 1000 * 30, // 30 seconds
+    staleTime: 1000 * 60 * 2, // 2 minutes (updated via real-time socket)
+    refetchOnMount: false,
     refetchOnWindowFocus: false,
     retry: 1, // Allow 1 retry after interceptor refresh
   });
@@ -35,6 +36,7 @@ export const NotificationProvider = ({ children }) => {
     queryFn: notificationService.getActiveAnnouncements,
     enabled: Boolean(currentUserId && !loading),
     staleTime: 1000 * 60 * 5, // 5 minutes
+    refetchOnMount: false,
     refetchOnWindowFocus: false,
     retry: 1,
   });
@@ -53,8 +55,8 @@ export const NotificationProvider = ({ children }) => {
       const baseURL = import.meta.env.VITE_API_BASE_URL
         ? import.meta.env.VITE_API_BASE_URL.replace(/\/api\/?$/, '')
         : typeof window !== 'undefined' && window.location.origin
-        ? window.location.origin
-        : 'https://zeitnahacademy.com';
+          ? window.location.origin
+          : 'https://zeitnahacademy.com';
 
       newSocket = io(`${baseURL}/notifications`, {
         path: '/api/socket.io/',

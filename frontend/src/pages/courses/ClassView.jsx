@@ -1226,10 +1226,24 @@ function ClassView() {
     () => progressState?.classProgress || data?.progress?.classProgress || null,
     [progressState?.classProgress, data?.progress?.classProgress]
   );
-  const learningProgress = useMemo(
-    () => progressState?.learningProgress || data?.progress?.learningProgress || null,
-    [progressState?.learningProgress, data?.progress?.learningProgress]
-  );
+  const learningProgress = useMemo(() => {
+    const base = progressState?.learningProgress || data?.progress?.learningProgress || null;
+    if (
+      courseChapters.length > 0 &&
+      unifiedCurriculum?.overallProgress?.totalClasses > 0
+    ) {
+      return {
+        ...(base || {}),
+        totalClasses: unifiedCurriculum.overallProgress.totalClasses,
+      };
+    }
+    return base;
+  }, [
+    progressState?.learningProgress,
+    data?.progress?.learningProgress,
+    courseChapters.length,
+    unifiedCurriculum?.overallProgress?.totalClasses,
+  ]);
   const classProgressPercent = useMemo(
     () => Math.min(100, Math.max(0, Math.round(classProgress?.progressPercent || 0))),
     [classProgress?.progressPercent]

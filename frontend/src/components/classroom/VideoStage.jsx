@@ -613,42 +613,44 @@ export default function VideoStage({
                   title={classTitle || 'Video Lecture'}
                 />
                 {vdoPlayerError && (
-                  <div className="absolute inset-0 z-30 bg-black/90 flex flex-col items-center justify-center text-white p-6">
-                    <div className="w-12 h-12 rounded-full bg-warning/20 flex items-center justify-center text-warning mb-4">
-                      <WifiOff className="w-6 h-6" />
-                    </div>
-                    <h3 className="text-base sm:text-lg font-bold mb-2">
-                      {typeof vdoPlayerError === 'object' && vdoPlayerError?.title
-                        ? vdoPlayerError.title
-                        : 'Video Stream Notice'}
-                    </h3>
-                    <p className="text-xs sm:text-sm text-white/60 text-center max-w-sm mb-5">
-                      {typeof vdoPlayerError === 'string'
-                        ? vdoPlayerError
-                        : vdoPlayerError?.message ||
-                          'Stream interrupted by network jitter. Click below to fetch a fresh authenticated session.'}
-                    </p>
-                    <div className="flex flex-wrap items-center justify-center gap-3">
-                      <button
-                        type="button"
-                        onClick={onVdoReload}
-                        className="inline-flex items-center gap-2 px-5 py-2.5 min-h-[44px] bg-brand-mint text-brand-navy font-bold text-xs uppercase tracking-wider rounded-xl hover:bg-brand-mint/90 transition-all cursor-pointer"
-                      >
-                        <RefreshCw className="w-4 h-4" />
-                        Reload Player
-                      </button>
-                      {(typeof vdoPlayerError === 'object'
-                        ? vdoPlayerError?.showSafariFallback
-                        : isIOSRestricted) && (
+                  <div className="absolute inset-0 z-40 bg-black flex items-center justify-center p-4 sm:p-6">
+                    <div className="w-full max-w-md rounded-2xl border border-border bg-surface-card p-6 sm:p-7 shadow-2xl flex flex-col items-center text-center">
+                      <div className="w-12 h-12 rounded-full bg-warning/20 flex items-center justify-center text-warning mb-4 shrink-0">
+                        <WifiOff className="w-6 h-6" />
+                      </div>
+                      <h3 className="text-base sm:text-lg font-bold text-text-primary mb-2">
+                        {typeof vdoPlayerError === 'object' && vdoPlayerError?.title
+                          ? vdoPlayerError.title
+                          : 'Video Stream Notice'}
+                      </h3>
+                      <p className="text-xs sm:text-sm text-text-secondary text-center max-w-sm mb-5">
+                        {typeof vdoPlayerError === 'string'
+                          ? vdoPlayerError
+                          : vdoPlayerError?.message ||
+                            'Stream interrupted by network jitter. Click below to fetch a fresh authenticated session.'}
+                      </p>
+                      <div className="flex flex-wrap items-center justify-center gap-3">
                         <button
                           type="button"
-                          onClick={handleOpenInSafari}
-                          className="inline-flex items-center gap-2 px-5 py-2.5 min-h-[44px] bg-white/10 hover:bg-white/20 text-white font-bold text-xs uppercase tracking-wider rounded-xl transition-all cursor-pointer border border-white/20"
+                          onClick={onVdoReload}
+                          className="inline-flex items-center gap-2 px-5 py-2.5 min-h-[44px] bg-brand-mint text-brand-navy font-bold text-xs uppercase tracking-wider rounded-xl hover:bg-brand-mint/90 transition-all cursor-pointer"
                         >
-                          <Compass className="w-4 h-4 text-brand-mint" />
-                          Open in Safari
+                          <RefreshCw className="w-4 h-4" />
+                          Reload Player
                         </button>
-                      )}
+                        {(typeof vdoPlayerError === 'object'
+                          ? vdoPlayerError?.showSafariFallback
+                          : isIOSRestricted) && (
+                          <button
+                            type="button"
+                            onClick={handleOpenInSafari}
+                            className="inline-flex items-center gap-2 px-5 py-2.5 min-h-[44px] bg-surface-elevated hover:bg-surface-elevated/80 text-text-primary font-bold text-xs uppercase tracking-wider rounded-xl transition-all cursor-pointer border border-border"
+                          >
+                            <Compass className="w-4 h-4 text-brand-primary dark:text-brand-mint" />
+                            Open in Safari
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </div>
                 )}
