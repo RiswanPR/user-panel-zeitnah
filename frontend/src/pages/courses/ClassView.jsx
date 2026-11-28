@@ -1281,7 +1281,7 @@ function ClassView() {
     nextChapter,
     isLastLessonInChapter,
     isLastLessonInCourse,
-  } = unifiedCurriculum;
+  } = unifiedCurriculum || {};
 
   // Switch to selected lesson seamlessly with progress flush and state reset
   const handleSelectLesson = useCallback((lesson) => {
@@ -1291,7 +1291,7 @@ function ClassView() {
       return;
     }
     const targetId = lesson._id || lesson.id;
-    if (targetId && targetId !== activeClassIdRef.current) {
+    if (targetId && targetId !== activeClassId) {
       // 0. Ensure previous native video player is closed before transitioning
       try {
         window.ReactNativeWebView?.postMessage?.(
@@ -1303,7 +1303,7 @@ function ClassView() {
 
       // 1. Flush/save current lesson progress snapshot if dirty
       const snapshotToFlush = latestSnapshotRef.current;
-      const lessonToFlush = snapshotToFlush?.classId || activeClassIdRef.current;
+      const lessonToFlush = snapshotToFlush?.classId || activeClassId;
       if (snapshotToFlush && lessonToFlush) {
         const { targetClassId, body } = sanitizeProgressPayload(snapshotToFlush, lessonToFlush);
         const endpoint = resolveProgressEndpoint(targetClassId);
@@ -1324,6 +1324,14 @@ function ClassView() {
       playerRef.current = null;
       reloadSequenceRef.current++;
 
+      if (
+        lesson.chapterCode &&
+        dataRef.current?.chapter?.uniqueCode &&
+        lesson.chapterCode !== dataRef.current.chapter.uniqueCode
+      ) {
+        setChapterClasses([]);
+      }
+
       setCurrentVideoTime(0);
       setVdoPlayerError(false);
       setSyncState("idle");
@@ -1342,7 +1350,7 @@ function ClassView() {
       setActiveClassId(targetId);
       navigate(`/courses/class/${targetId}`);
     }
-  }, [navigate, toast]);
+  }, [activeClassId, navigate, toast]);
 
   // ══════════════════════════════════════════════════════════
   // S3 HLS & NATIVE PROGRESS & VIDEO COMPLETION
@@ -1700,8 +1708,8 @@ function ClassView() {
             holdInfo
               ? `${holdInfo.reason}${holdInfo.dateNote ? ` (${holdInfo.dateNote})` : ""}`
               : loadError.accessReason ||
-                loadError.message ||
-                "We couldn't load this learning session. Please check your network connection and retry."
+              loadError.message ||
+              "We couldn't load this learning session. Please check your network connection and retry."
           }
           isTimeout={loadError.isTimeout}
           isAccessDenied={isAccessDenied}

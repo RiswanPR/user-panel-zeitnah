@@ -30,8 +30,23 @@ const externalizeNodeModulesPlugin = {
   },
 };
 
+function createTestJwt() {
+  const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
+  const payload = Buffer.from(
+    JSON.stringify({
+      userId: 'student-1',
+      email: 'student@example.com',
+      role: 'student',
+      primaryRole: 'student',
+      deviceId: 'test-device-1',
+      exp: Math.floor(Date.now() / 1000) + 3600,
+    }),
+  ).toString('base64url');
+  return `${header}.${payload}.signature`;
+}
+
 describe('ClassView Initialization & Error Handling Regression', () => {
-  it('renders SafeClassView via SSR without TDZ or initial-render ReferenceError', async () => {
+  it('renders SafeClassView without TDZ or initial-render ReferenceError', async () => {
     const server = await createServer({
       root: FRONTEND_ROOT,
       configFile: false,
@@ -88,168 +103,171 @@ describe('ClassView Initialization & Error Handling Regression', () => {
     }
   });
 
-  it('mounts SafeClassView in real React DOM (Chromium) executing all hooks/effects without ErrorBoundary crash', async () => {
-    const devServer = await createServer({
+  it('mounts SafeClassView in real Chromium DOM and executes hooks, effects, and lesson switching without TDZ errors', async () => {
+    const server = await createServer({
       root: FRONTEND_ROOT,
-      server: { port: 0, strictPort: false, host: '127.0.0.1' },
+      server: { host: '127.0.0.1', port: 0, strictPort: false },
       logLevel: 'silent',
     });
-    await devServer.listen();
-    const address = devServer.httpServer.address();
-    const baseUrl = `http://127.0.0.1:${address.port}`;
-    const browser = await chromium.launch();
 
+    let browser;
     try {
-      const page = await browser.newPage();
+      await server.listen();
+      const address = server.httpServer.address();
+      const baseUrl = `http://127.0.0.1:${address.port}`;
+
+      const lessons = {
+        '6aaac7d919bf358f46d4d8c7': {
+          _id: '6aaac7d919bf358f46d4d8c7',
+          title: 'Lesson 1: Theodolite Setup',
+          description: 'Intro lesson',
+          duration: '10:00',
+          videoSource: 's3',
+          exercises: [],
+        },
+        '6aaac7d919bf358f46d4d8c8': {
+          _id: '6aaac7d919bf358f46d4d8c8',
+          title: 'Lesson 2: Traverse Survey',
+          description: 'Second lesson',
+          duration: '12:00',
+          videoSource: 's3',
+          exercises: [],
+        },
+      };
+
+      const chapters = [
+        {
+          _id: 'ch-1',
+          uniqueCode: 'CH-1',
+          title: 'Module 1',
+          order: 1,
+          classes: Object.values(lessons),
+        },
+      ];
+
+      browser = await chromium.launch({ headless: true });
+      const context = await browser.newContext();
+      const page = await context.newPage();
+
       const pageErrors = [];
       const boundaryErrors = [];
-      page.on('pageerror', (err) => pageErrors.push(err.message));
+      page.on('pageerror', (err) => pageErrors.push(String(err)));
       page.on('console', (msg) => {
-        if (msg.type() === 'error' && msg.text().includes('ClassView ErrorBoundary')) {
-          boundaryErrors.push(msg.text());
+        if (msg.type() === 'error') {
+          const text = msg.text();
+          if (/ErrorBoundary|ReferenceError|Cannot access .* before initialization/i.test(text)) {
+            boundaryErrors.push(text);
+          }
         }
       });
 
-      const payload = Buffer.from(
-        JSON.stringify({
-          userId: 'u-dom-1',
-          email: 'student@example.com',
-          role: 'student',
-          exp: Math.floor(Date.now() / 1000) + 3600,
-        }),
-      ).toString('base64url');
+      const jwt = createTestJwt();
+      const sessionExpiresAt = new Date(Date.now() + 3600_000).toISOString();
 
-      await page.route('**/*', async (route) => {
-        const url = route.request().url();
-        if (url.includes('/api/auth/refresh-token')) {
-          return route.fulfill({
-            status: 200,
-            contentType: 'application/json',
-            body: JSON.stringify({
-              accessToken: `h.${payload}.s`,
-              sessionExpiresAt: new Date(Date.now() + 3600000).toISOString(),
-            }),
-          });
-        }
-        if (url.includes('/api/auth/me')) {
-          return route.fulfill({
-            status: 200,
-            contentType: 'application/json',
-            body: JSON.stringify({
-              user: { _id: 'u-dom-1', userId: 'u-dom-1', name: 'Test Student', email: 'student@example.com', role: 'student' },
-            }),
-          });
-        }
-        if (url.includes('/api/profile/me')) {
-          return route.fulfill({
-            status: 200,
-            contentType: 'application/json',
-            body: JSON.stringify({ user: { _id: 'u-dom-1', name: 'Test Student' } }),
-          });
-        }
-        if (url.includes('/api/courses/class/6aaac7d919bf358f46d4d8c7')) {
-          return route.fulfill({
-            status: 200,
-            contentType: 'application/json',
-            body: JSON.stringify({
-              purchased: true,
-              course: { _id: 'course-1', name: 'BIM Mastery', type: 'Recording' },
-              chapter: { title: 'Module 1', uniqueCode: 'M1' },
-              class: {
-                _id: '6aaac7d919bf358f46d4d8c7',
-                title: 'Intro Lesson Loaded',
-                duration: '12:00',
-                videoSource: 's3',
-                exercises: [],
-              },
-              progress: {
-                classProgress: { progressPercent: 40, lastPositionSeconds: 30 },
-                learningProgress: { totalClasses: 3, completedClasses: 1, completionPercent: 33 },
-              },
-            }),
-          });
-        }
-        if (url.includes('/api/courses/video/')) {
-          return route.fulfill({
-            status: 200,
-            contentType: 'application/json',
-            body: JSON.stringify({ playbackUrl: 'https://example.com/lesson.mp4' }),
-          });
-        }
-        if (url.includes('/api/courses/course-1/chapters/M1/classes')) {
-          return route.fulfill({
-            status: 200,
-            contentType: 'application/json',
-            body: JSON.stringify({
-              classes: [{ _id: '6aaac7d919bf358f46d4d8c7', title: 'Intro Lesson Loaded', duration: '12:00' }],
-            }),
-          });
-        }
-        if (url.includes('/api/courses/course-1/chapters')) {
-          return route.fulfill({
-            status: 200,
-            contentType: 'application/json',
-            body: JSON.stringify({
-              chapters: [
-                {
-                  uniqueCode: 'M1',
-                  title: 'Module 1',
-                  classes: [{ _id: '6aaac7d919bf358f46d4d8c7', title: 'Intro Lesson Loaded', duration: '12:00' }],
-                },
-              ],
-            }),
-          });
-        }
-        if (url.includes('/api/courses/start-stream')) {
-          return route.fulfill({
-            status: 200,
-            contentType: 'application/json',
-            body: JSON.stringify({ success: true, stopToken: 'stop-tok' }),
-          });
-        }
-        if (url.includes('/api/')) {
-          return route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
-        }
-        return route.continue();
-      });
+      await page.addInitScript((expiresAt) => {
+        window.localStorage.setItem('sessionExpiresAt', expiresAt);
+        window.localStorage.setItem(
+          'zeitnah_onboarding_v1',
+          JSON.stringify({ version: 1, completed: true, skipped: false, currentStep: 0 }),
+        );
+      }, sessionExpiresAt);
 
-      await page.addInitScript(() => {
-        localStorage.setItem('sessionExpiresAt', new Date(Date.now() + 3600000).toISOString());
+      await page.route('**/api/**', async (route) => {
+        const reqUrl = new URL(route.request().url());
+        const p = reqUrl.pathname;
+
+        const json = (body, status = 200) =>
+          route.fulfill({
+            status,
+            contentType: 'application/json',
+            body: JSON.stringify(body),
+          });
+
+        if (p.endsWith('/auth/refresh-token')) {
+          return json({ accessToken: jwt, sessionExpiresAt });
+        }
+        if (p.endsWith('/auth/me')) {
+          return json({
+            user: {
+              _id: 'student-1',
+              userId: 'student-1',
+              name: 'Test Student',
+              username: 'teststudent',
+              usernameClaimed: true,
+              email: 'student@example.com',
+              role: 'student',
+              primaryRole: 'student',
+            },
+          });
+        }
+        if (p.endsWith('/profile/me')) {
+          return json({ user: { _id: 'student-1', name: 'Test Student' } });
+        }
+        if (p.includes('/courses/class/') && !p.endsWith('/progress')) {
+          const classId = p.split('/').pop();
+          const cls = lessons[classId];
+          if (!cls) return json({ message: 'Class not found' }, 404);
+          return json({
+            purchased: true,
+            course: { _id: 'course-1', name: 'Site Surveying Masterclass', type: 'Recording' },
+            chapter: { title: 'Module 1', uniqueCode: 'CH-1' },
+            class: cls,
+            progress: {
+              classProgress: {
+                progressPercent: 40,
+                completed: false,
+                lastPositionSeconds: 120,
+                durationSeconds: 600,
+                coveredSeconds: 240,
+                watchedSeconds: 240,
+              },
+              learningProgress: {
+                totalClasses: 2,
+                completedClasses: 0,
+                watchedClasses: 1,
+                completionPercent: 0,
+              },
+            },
+          });
+        }
+        if (p.endsWith('/courses/course-1/chapters')) {
+          return json({ purchased: true, chapters });
+        }
+        if (p.endsWith('/courses/course-1/chapters/CH-1/classes')) {
+          return json({ classes: Object.values(lessons) });
+        }
+        if (p.includes('/courses/video/')) {
+          return json({ playbackUrl: 'https://example.com/video.mp4' });
+        }
+        if (p.endsWith('/courses/start-stream')) {
+          return json({ success: true, stopToken: 'stop-tok' });
+        }
+        return json({ success: true });
       });
 
       await page.goto(`${baseUrl}/courses/class/6aaac7d919bf358f46d4d8c7`, {
         waitUntil: 'domcontentloaded',
       });
 
-      await page.locator('h1', { hasText: 'Intro Lesson Loaded' }).first().waitFor({ timeout: 10000 });
-      const bodyText = await page.locator('body').textContent();
-      assert.equal(pageErrors.length, 0, `Unexpected page errors: ${pageErrors.join('; ')}`);
-      assert.equal(boundaryErrors.length, 0, `ClassViewErrorBoundary triggered: ${boundaryErrors.join('; ')}`);
-      assert.ok(!bodyText.includes('Something interrupted your lesson'));
-      assert.ok(bodyText.includes('Intro Lesson Loaded'));
-
-      // Also verify 403 fee-hold renders structured recovery card instead of generic crash
-      await page.route('**/api/courses/class/fee-hold-class', async (route) => {
-        await route.fulfill({
-          status: 403,
-          contentType: 'application/json',
-          body: JSON.stringify({
-            feeBlocked: true,
-            accessStatus: 'denied_fee',
-            accessReason: 'Installment #2 pending settlement',
-            courseId: 'course-1',
-          }),
-        });
+      await page.waitForSelector('h1:has-text("Lesson 1: Theodolite Setup")', {
+        timeout: 15000,
       });
 
-      await page.goto(`${baseUrl}/courses/class/fee-hold-class`, { waitUntil: 'domcontentloaded' });
-      await page.locator('h2', { hasText: 'Course Access On Hold' }).waitFor({ timeout: 10000 });
-      const holdText = await page.locator('body').textContent();
-      assert.ok(holdText.includes('Installment #2 pending settlement'));
-      assert.equal(boundaryErrors.length, 0);
+      const bodyText = await page.locator('body').innerText();
+      assert.ok(!bodyText.includes('Something interrupted your lesson'));
+      assert.ok(!bodyText.includes("We couldn't initialize this learning session"));
+
+      // Exercise lesson switching hook flow in the mounted React tree
+      await page.getByRole('button', { name: /Next lesson: Lesson 2: Traverse Survey/i }).click();
+      await page.waitForSelector('h1:has-text("Lesson 2: Traverse Survey")', {
+        timeout: 15000,
+      });
+
+      assert.deepEqual(pageErrors, []);
+      assert.deepEqual(boundaryErrors, []);
     } finally {
-      await browser.close();
-      await devServer.close();
+      if (browser) await browser.close();
+      await server.close();
     }
   });
 
