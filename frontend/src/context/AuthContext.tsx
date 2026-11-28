@@ -32,6 +32,8 @@ interface AuthContextType {
   setUser: React.Dispatch<React.SetStateAction<AuthUser | null>>;
   updateUser: (fields: Record<string, any>) => void;
   loading: boolean;
+  sessionUnavailable: boolean;
+  retryAuth: () => void;
   logout: () => void;
   requestLogout: () => void;
   cancelLogout: () => void;
@@ -78,8 +80,16 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
     }
   });
   const [loading, setLoading] = useState(true);
+  const [sessionUnavailable, setSessionUnavailable] = useState(false);
+  const [authRetryNonce, setAuthRetryNonce] = useState(0);
   const [isLogoutConfirmOpen, setIsLogoutConfirmOpen] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
+
+  const retryAuth = () => {
+    setSessionUnavailable(false);
+    setLoading(true);
+    setAuthRetryNonce((n) => n + 1);
+  };
 
   // AUTO LOGIN
   useEffect(() => {
@@ -115,13 +125,20 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
         }
 
         if (!token) {
-          if (mounted && !refreshFailedTransiently) {
-            setUser(null);
-          }
           if (mounted) {
+            if (refreshFailedTransiently) {
+              setSessionUnavailable(true);
+            } else {
+              setSessionUnavailable(false);
+              setUser(null);
+            }
             setLoading(false);
           }
           return;
+        }
+
+        if (mounted) {
+          setSessionUnavailable(false);
         }
 
         // Authoritative user profile hydration via /auth/me (cached to avoid route-mount bursts)
@@ -173,8 +190,11 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
           storage.clearAuth();
           queryClient.clear();
           if (mounted) {
+            setSessionUnavailable(false);
             setUser(null);
           }
+        } else if (mounted) {
+          setSessionUnavailable(true);
         }
       } finally {
         if (mounted) {
@@ -189,6 +209,7 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
     const handleAuthLogout = () => {
       nativeNotifications.removePushTokenFromBackend().catch(() => { });
       queryClient.clear();
+      setSessionUnavailable(false);
       setUser(null);
     };
 
@@ -198,7 +219,7 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
       mounted = false;
       window.removeEventListener("zeitnah:auth:logout", handleAuthLogout);
     };
-  }, []);
+  }, [authRetryNonce]);
 
   // LOGOUT (Programmatic / Direct)
   const logout = async () => {
@@ -238,6 +259,12 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
   const setAuthUser: React.Dispatch<React.SetStateAction<AuthUser | null>> = (value) => {
     setUser((prev) => {
       const next = typeof value === "function" ? (value as (prev: AuthUser | null) => AuthUser | null)(prev) : value;
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new Event(next ? "zeitnah:auth:login" : "zeitnah:auth:logout"));
+      }
+      if (next) {
+        setSessionUnavailable(false);
+      }
       if (!next) return null;
       return {
         ...next,
@@ -264,6 +291,8 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
         setUser: setAuthUser,
         updateUser,
         loading,
+        sessionUnavailable,
+        retryAuth,
         logout,
         requestLogout,
         cancelLogout,

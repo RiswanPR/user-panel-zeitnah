@@ -36,8 +36,11 @@ function createHlsConfig() {
   return {
     xhrSetup: (xhr, url) => {
       const currentToken = storage.getAccessToken();
-      if (url.includes('/api/courses/video/') && currentToken) {
-        xhr.setRequestHeader('Authorization', `Bearer ${currentToken}`);
+      if (url.includes('/courses/video/')) {
+        xhr.withCredentials = true;
+        if (currentToken) {
+          xhr.setRequestHeader('Authorization', `Bearer ${currentToken}`);
+        }
       }
     },
     // Buffer targets
@@ -140,7 +143,9 @@ export const VideoPlayer = ({ src, refreshUrl, watermarkData, onProgress, onEnde
   const [playbackError, setPlaybackError] = useState(false);
   const [errorType, setErrorType] = useState('unknown');
   const [autoRetryCountdown, setAutoRetryCountdown] = useState(null);
-  const [isOffline, setIsOffline] = useState(!navigator.onLine);
+  const [isOffline, setIsOffline] = useState(() =>
+    typeof navigator !== 'undefined' ? !navigator.onLine : false
+  );
 
   const playbackErrorRef = useRef(false);
   const errorTypeRef = useRef('unknown');
@@ -310,13 +315,8 @@ export const VideoPlayer = ({ src, refreshUrl, watermarkData, onProgress, onEnde
           }
         });
       } else {
-        const token = storage.getAccessToken();
-        let nativeSrc = effectiveSrc;
-        if (effectiveSrc && effectiveSrc.includes('.m3u8') && token && !effectiveSrc.includes('token=')) {
-          const separator = effectiveSrc.includes('?') ? '&' : '?';
-          nativeSrc = `${effectiveSrc}${separator}token=${encodeURIComponent(token)}`;
-        }
-        currentVideo.src = nativeSrc;
+        // Native HLS uses scoped ?pt= playlist ticket and/or cookies via crossOrigin="use-credentials"
+        currentVideo.src = effectiveSrc;
         currentVideo.load();
         currentVideo.addEventListener('loadedmetadata', () => {
           if (generation !== recoveryGenerationRef.current) return;
@@ -616,6 +616,8 @@ export const VideoPlayer = ({ src, refreshUrl, watermarkData, onProgress, onEnde
         video.removeEventListener('webkitbeginfullscreen', handleIOSBeginFS);
         video.removeEventListener('webkitendfullscreen', handleIOSEndFS);
       }
+      isPseudoFullscreenRef.current = false;
+      document.body.style.overflow = '';
     };
   }, [getIsNativeFullscreen, recordEvent]);
 
@@ -668,7 +670,15 @@ export const VideoPlayer = ({ src, refreshUrl, watermarkData, onProgress, onEnde
   useEffect(() => {
     const handleKeyDown = (e) => {
       if (!videoRef.current) return;
-      if (['input', 'textarea'].includes(document.activeElement?.tagName?.toLowerCase())) return;
+      const activeEl = document.activeElement;
+      const tag = activeEl?.tagName?.toLowerCase();
+      if (
+        ['input', 'textarea', 'select', 'button', 'a'].includes(tag) ||
+        activeEl?.isContentEditable ||
+        activeEl?.closest?.('[role="dialog"], [aria-modal="true"]')
+      ) {
+        return;
+      }
       switch(e.key.toLowerCase()) {
         case ' ': case 'k': e.preventDefault(); togglePlay(); break;
         case 'f': e.preventDefault(); toggleFullscreen(); break;
@@ -845,12 +855,7 @@ export const VideoPlayer = ({ src, refreshUrl, watermarkData, onProgress, onEnde
       };
     }
 
-    const token = storage.getAccessToken();
-    let nativeSrc = src;
-    if (src && src.includes('.m3u8') && token && !src.includes('token=')) {
-      const separator = src.includes('?') ? '&' : '?';
-      nativeSrc = `${src}${separator}token=${encodeURIComponent(token)}`;
-    }
+    // Native HLS uses scoped ?pt= playlist ticket and/or cookies via crossOrigin="use-credentials"
     const handleInitialNativeMetadata = () => {
       const r = initialTimeRef.current;
       if (r > 0 && Number.isFinite(r)) {
@@ -858,7 +863,7 @@ export const VideoPlayer = ({ src, refreshUrl, watermarkData, onProgress, onEnde
       }
     };
     video.addEventListener('loadedmetadata', handleInitialNativeMetadata, { once: true });
-    video.src = nativeSrc;
+    video.src = src;
 
     return () => {
       video.removeEventListener('loadedmetadata', handleInitialNativeMetadata);
@@ -1000,6 +1005,7 @@ export const VideoPlayer = ({ src, refreshUrl, watermarkData, onProgress, onEnde
       <video
         ref={videoRef}
         className="w-full h-full object-contain"
+        crossOrigin={src && src.includes('/courses/video/') ? 'use-credentials' : undefined}
         playsInline
         preload="auto"
         controls={false}

@@ -195,13 +195,36 @@ export class CoursesController {
     return this.coursesService.getSecureVideoPlayback(classId, req.user.userId);
   }
 
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(OptionalJwtAuthGuard)
   @Get('video/:classId/playlist.m3u8')
   @Header('Content-Type', 'application/vnd.apple.mpegurl')
   @Header('Cache-Control', 'no-cache, no-store, must-revalidate, max-age=0')
   @Header('Pragma', 'no-cache')
-  async getSecurePlaylist(@Param('classId') classId: string, @Req() req: any) {
-    return this.coursesService.getSecurePlaylist(classId, req.user.userId);
+  async getSecurePlaylist(
+    @Param('classId') classId: string,
+    @Req() req: any,
+    @Query('pt') playlistTicket?: string,
+    @Query('key') childKey?: string,
+  ) {
+    let userId: string | undefined = req?.user?.userId || req?.user?.id;
+    if (!userId && playlistTicket) {
+      const verified = this.coursesService.verifyPlaylistTicket(
+        playlistTicket,
+        classId,
+      );
+      if (verified) {
+        userId = verified.userId;
+      }
+    }
+    if (!userId) {
+      throw new UnauthorizedException('Authentication required');
+    }
+    return this.coursesService.getSecurePlaylist(
+      classId,
+      userId,
+      childKey,
+      playlistTicket,
+    );
   }
 
   @UseGuards(JwtAuthGuard)
@@ -295,6 +318,7 @@ export class CoursesController {
   // COURSE ENQUIRY
   // =====================
 
+  @UseGuards(OptionalJwtAuthGuard)
   @Post('enquiry')
   createCourseEnquiry(@Body() body: CreateCourseEnquiryDto, @Req() req: any) {
     const userId = req.user?.userId || req.user?._id;

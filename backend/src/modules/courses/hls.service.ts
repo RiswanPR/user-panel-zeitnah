@@ -1,6 +1,7 @@
 import {
   Injectable,
   Logger,
+  BadRequestException,
   InternalServerErrorException,
   NotFoundException,
 } from '@nestjs/common';
@@ -39,6 +40,22 @@ export class HlsService {
     }
   }
 
+  public normalizeObjectKey(rawKey: string): string {
+    let clean = String(rawKey || '').trim();
+    if (!clean) return '';
+
+    clean = clean.replace(/^s3:\/\/[^/]+\//i, '');
+    if (/^https?:\/\//i.test(clean)) {
+      try {
+        const parsed = new URL(clean);
+        clean = parsed.pathname;
+      } catch {
+        // Keep string if malformed URL
+      }
+    }
+    return clean.replace(/^\/+/, '');
+  }
+
   /**
    * Convert an existing MP4 file in S3 to HLS format and upload back to S3.
    * Uses file-based streaming to ensure multi-GB videos never load into Node.js heap.
@@ -46,9 +63,14 @@ export class HlsService {
   async convertVideoToHls(
     objectKey: string,
   ): Promise<{ success: boolean; hlsPath?: string; error?: any }> {
+    const normalizedKey = this.normalizeObjectKey(objectKey);
+    if (!normalizedKey) {
+      return { success: false, error: 'Invalid video object key' };
+    }
+
     // 0. Concurrency and FFmpeg pre-checks
-    if (this.activeConversions.has(objectKey)) {
-      this.logger.warn(`Conversion already in progress for ${objectKey}`);
+    if (this.activeConversions.has(normalizedKey)) {
+      this.logger.warn(`Conversion already in progress for ${normalizedKey}`);
       return {
         success: false,
         error: 'A conversion job is already in progress for this video',
@@ -64,8 +86,8 @@ export class HlsService {
       };
     }
 
-    this.activeConversions.add(objectKey);
-    this.logger.log(`Starting HLS conversion for ${objectKey}`);
+    this.activeConversions.add(normalizedKey);
+    this.logger.log(`Starting HLS conversion for ${normalizedKey}`);
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hls-'));
     const inputFilePath = path.join(tempDir, 'input.mp4');
     const outputDir = path.join(tempDir, 'output');
@@ -73,10 +95,10 @@ export class HlsService {
 
     try {
       // 1. Download from S3 via streaming pipeline (Zero heap buffering)
-      this.logger.log(`Downloading ${objectKey} to ${inputFilePath}`);
+      this.logger.log(`Downloading ${normalizedKey} to ${inputFilePath}`);
       const command = new GetObjectCommand({
         Bucket: this.s3Service.bucketName,
-        Key: objectKey,
+        Key: normalizedKey,
       });
       const response = await this.s3Service.s3Client.send(command);
 
@@ -98,8 +120,12 @@ export class HlsService {
 
       // 2. Convert to HLS using FFmpeg
       this.logger.log(`Converting ${inputFilePath} to HLS`);
+      const lastDotIdx = normalizedKey.lastIndexOf('.');
+      const lastSlashIdx = normalizedKey.lastIndexOf('/');
       const hlsPrefix =
-        objectKey.substring(0, objectKey.lastIndexOf('.')) || objectKey;
+        lastDotIdx > lastSlashIdx
+          ? normalizedKey.substring(0, lastDotIdx)
+          : normalizedKey;
       const m3u8Filename = 'playlist.m3u8';
       const outputM3u8Path = path.join(outputDir, m3u8Filename);
 
@@ -163,7 +189,7 @@ export class HlsService {
       } catch (e) {}
       return { success: false, error };
     } finally {
-      this.activeConversions.delete(objectKey);
+      this.activeConversions.delete(normalizedKey);
     }
   }
 
@@ -173,21 +199,35 @@ export class HlsService {
       return cleanUri;
     }
     if (cleanUri.startsWith('/')) {
-      return cleanUri.replace(/^\/+/, '');
+      return path.posix.normalize(cleanUri.replace(/^\/+/, ''));
     }
-    return folderPrefix + cleanUri;
+    return path.posix.normalize(folderPrefix + cleanUri);
+  }
+
+  private isPlaylistManifestPath(target: string): boolean {
+    return String(target || '')
+      .split('?')[0]
+      .trim()
+      .toLowerCase()
+      .endsWith('.m3u8');
   }
 
   /**
    * Fetches the m3u8 playlist from S3, parses it, and replaces segment/key/variant URIs
-   * with dynamically generated S3 Signed URLs.
+   * with dynamically generated S3 Signed URLs (or proxied backend playlist URLs for variant .m3u8 manifests).
    */
-  async getSecurePlaylist(objectKey: string): Promise<string> {
+  async getSecurePlaylist(
+    objectKey: string,
+    options?: { rewriteVariantPlaylistUrl?: (childKey: string) => string },
+  ): Promise<string> {
     try {
-      const normalizedKey = String(objectKey || '')
-        .trim()
-        .replace(/^s3:\/\/[^/]+\//i, '')
-        .replace(/^\/+/, '');
+      const normalizedKey = this.normalizeObjectKey(objectKey);
+      if (!this.isPlaylistManifestPath(normalizedKey)) {
+        throw new BadRequestException(
+          'Requested video target is not an HLS playlist',
+        );
+      }
+
       const command = new GetObjectCommand({
         Bucket: this.s3Service.bucketName,
         Key: normalizedKey,
@@ -198,12 +238,31 @@ export class HlsService {
         throw new NotFoundException('Playlist not found');
       }
 
+      const MAX_MANIFEST_BYTES = 5 * 1024 * 1024;
+      if (
+        typeof response.ContentLength === 'number' &&
+        response.ContentLength > MAX_MANIFEST_BYTES
+      ) {
+        throw new BadRequestException('HLS playlist manifest exceeds size limit');
+      }
+
       const playlistContent = await response.Body.transformToString();
       const lines = playlistContent.split('\n');
       const folderPrefix = normalizedKey.substring(
         0,
         normalizedKey.lastIndexOf('/') + 1,
       );
+
+      const signOrProxyChild = async (childKey: string) => {
+        if (
+          options?.rewriteVariantPlaylistUrl &&
+          this.isPlaylistManifestPath(childKey) &&
+          !/^https?:\/\//i.test(childKey)
+        ) {
+          return options.rewriteVariantPlaylistUrl(childKey);
+        }
+        return this.signedUrlService.generateSignedVideoUrl(childKey, 86400);
+      };
 
       const signedLines = await Promise.all(
         lines.map(async (line) => {
@@ -222,26 +281,25 @@ export class HlsService {
               folderPrefix,
               uriMatch[1],
             );
-            const signedUri =
-              await this.signedUrlService.generateSignedVideoUrl(
-                targetKey,
-                86400,
-              );
+            const signedUri = await signOrProxyChild(targetKey);
             return line.replace(
               /URI="([^"]+)"/i,
               `URI="${signedUri}"`,
             );
           }
 
-          // Sign media segments (.ts, .m4s, .mp4, .aac) and variant manifests (.m3u8)
+          // Sign media segments (.ts, .m4s, .mp4, .aac) or route variant manifests (.m3u8) back through playlist signer
           const childKey = this.resolvePlaylistChildKey(folderPrefix, trimmed);
-          return this.signedUrlService.generateSignedVideoUrl(childKey, 86400);
+          return signOrProxyChild(childKey);
         }),
       );
 
       return signedLines.join('\n');
     } catch (error: any) {
-      if (error instanceof NotFoundException) {
+      if (
+        error instanceof NotFoundException ||
+        error instanceof BadRequestException
+      ) {
         throw error;
       }
       if (

@@ -10,6 +10,7 @@ import {
 
 import axios from 'axios';
 import * as crypto from 'crypto';
+import * as path from 'path';
 
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 
@@ -110,18 +111,33 @@ export class CoursesService {
       return Math.round(Number.parseFloat(value));
     }
 
+    // Match explicit unit tokens ("1 hr 30 min", "10 min 30 sec", "1h 20m 15s") independently
+    const unitPattern =
+      /(\d+(?:\.\d+)?)\s*(hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)\b/gi;
+    let totalSeconds = 0;
+    let matchedUnits = false;
+    let match: RegExpExecArray | null;
+    while ((match = unitPattern.exec(value)) !== null) {
+      const amount = Number.parseFloat(match[1]);
+      if (!Number.isFinite(amount)) continue;
+      const unit = match[2].toLowerCase();
+      matchedUnits = true;
+      if (unit.startsWith('h')) {
+        totalSeconds += amount * 3600;
+      } else if (unit.startsWith('m')) {
+        totalSeconds += amount * 60;
+      } else {
+        totalSeconds += amount;
+      }
+    }
+    if (matchedUnits) {
+      return Math.round(totalSeconds);
+    }
+
     const numeric = Number.parseFloat(value.replace(/[^0-9.]/g, ''));
 
     if (Number.isNaN(numeric)) {
       return 0;
-    }
-
-    if (/hour|hr/i.test(value)) {
-      return Math.round(numeric * 3600);
-    }
-
-    if (/sec|second|seconds/i.test(value)) {
-      return Math.round(numeric);
     }
 
     return Math.round(numeric * 60);
@@ -226,6 +242,7 @@ export class CoursesService {
     'unpaid_blocked',
     'suspended_fee',
     'denied_fee',
+    'denied_pending_fee',
     'denied_manual',
     'denied',
   ]);
@@ -234,16 +251,30 @@ export class CoursesService {
     if (typeof value !== 'string') return '';
     return value
       .replace(/<[^>]*>/g, ' ')
-      .replace(/[\u0000-\u001F\u007F]/g, ' ')
+      .replace(/[^\P{C}\t ]/gu, ' ')
       .replace(/\s+/g, ' ')
       .trim()
       .slice(0, 300);
   }
 
   private parseValidAccessDate(value: unknown): Date | null {
-    if (!value) return null;
-    const parsed = value instanceof Date ? value : new Date(String(value));
-    return Number.isNaN(parsed.getTime()) ? null : parsed;
+    if (value === null || value === undefined || value === '') return null;
+    if (value instanceof Date) {
+      return Number.isNaN(value.getTime()) ? null : value;
+    }
+    if (typeof value === 'number') {
+      const parsed = new Date(value);
+      return Number.isNaN(parsed.getTime()) ? null : parsed;
+    }
+    if (typeof value === 'string') {
+      const trimmed = value.trim();
+      if (!trimmed) return null;
+      const parsed = /^\d+$/.test(trimmed)
+        ? new Date(Number(trimmed))
+        : new Date(trimmed);
+      return Number.isNaN(parsed.getTime()) ? null : parsed;
+    }
+    return null;
   }
 
   private formatStudentDateLabel(date: Date | null): string | null {
@@ -367,8 +398,14 @@ export class CoursesService {
       ledgerEntry &&
         (ledgerEntry.accessBlocked === true ||
           ledgerEntry.feeAccessDenied === true ||
+          ledgerEntry.feeBlocked === true ||
           ledgerEntry.canAccess === false ||
-          this.feeBlockedEnrollmentStatuses.has(ledgerStatus)),
+          this.feeBlockedEnrollmentStatuses.has(ledgerStatus) ||
+          this.feeBlockedEnrollmentStatuses.has(
+            String(ledgerEntry.feeStatus || '')
+              .trim()
+              .toLowerCase(),
+          )),
     );
 
     const isFeeBlocked =
@@ -435,7 +472,12 @@ export class CoursesService {
     if (
       enrollment.isActive === false ||
       enrollment.accessRevoked === true ||
-      enrollment.accessBlocked === true
+      enrollment.accessBlocked === true ||
+      enrollment.canAccess === false ||
+      user?.accessBlocked === true ||
+      user?.canAccess === false ||
+      ledgerEntry?.isActive === false ||
+      ledgerEntry?.accessRevoked === true
     ) {
       return {
         hasAccess: false,
@@ -588,7 +630,7 @@ export class CoursesService {
     return {
       feeBlocked: Boolean(hasEnrollment && access.feeBlocked),
       accessReason: blockedOrDenied ? access.accessReason : null,
-      accessStatus: blockedOrDenied ? access.accessStatus ?? null : access.accessStatus ?? null,
+      accessStatus: access.accessStatus ?? null,
       feeDeadline: access.feeDeadline ?? null,
       enrollmentEndDate: access.enrollmentEndDate ?? null,
       isExpired: Boolean(blockedOrDenied && access.isExpired),
@@ -597,9 +639,14 @@ export class CoursesService {
 
   private findUserEnrollment(user: any, courseId: string) {
     if (!user || !Array.isArray(user.course)) return undefined;
-    return user.course.find(
-      (entry: any) => entry?.courseId && entry.courseId.toString() === courseId,
-    );
+    // Iterate backwards so duplicate course[] entries match Map.set() last-wins behavior in getAllCourses
+    for (let i = user.course.length - 1; i >= 0; i -= 1) {
+      const entry = user.course[i];
+      if (entry?.courseId && entry.courseId.toString() === courseId) {
+        return entry;
+      }
+    }
+    return undefined;
   }
 
   private isRecordingCourse(course: any): boolean {
@@ -2685,7 +2732,14 @@ export class CoursesService {
       return { success: true };
     }
 
-    // 2. Stream not updated as ACTIVE. Check if another device is actively streaming
+    // 2. Stream not updated as ACTIVE. Expire stale ACTIVE streams before checking other devices.
+    if (typeof this.activeStreamModel.updateMany === 'function') {
+      await this.activeStreamModel.updateMany(
+        { userId, expiresAt: { $lt: new Date() }, status: 'ACTIVE' },
+        { $set: { status: 'EXPIRED' } },
+      );
+    }
+
     const otherActive = await this.activeStreamModel.findOne({
       userId,
       status: 'ACTIVE',
@@ -2766,43 +2820,128 @@ export class CoursesService {
       await this.verifyClassStreamAccess(userId, targetClassId, user, deviceId);
     }
 
-    if (existingStream) {
-      const recovered = await this.activeStreamModel.findOneAndUpdate(
-        {
-          _id: existingStream._id,
-        },
-        {
-          status: 'ACTIVE',
-          classId: targetClassId,
-          heartbeatAt: new Date(),
-          expiresAt,
-        },
-        { returnDocument: 'after' },
-      );
+    try {
+      if (existingStream) {
+        const recovered = await this.activeStreamModel.findOneAndUpdate(
+          {
+            _id: existingStream._id,
+          },
+          {
+            status: 'ACTIVE',
+            classId: targetClassId,
+            heartbeatAt: new Date(),
+            expiresAt,
+          },
+          { returnDocument: 'after' },
+        );
 
-      if (recovered) {
-        console.log(
-          `[Heartbeat] Auto-recovered expired stream for user=${userId.slice(-6)}, device=${deviceId.slice(0, 8)}...`,
+        if (recovered) {
+          console.log(
+            `[Heartbeat] Auto-recovered expired stream for user=${userId.slice(-6)}, device=${deviceId.slice(0, 8)}...`,
+          );
+          return { success: true, recovered: true };
+        }
+      }
+
+      // Recreate purged stream record in a controlled manner
+      await this.activeStreamModel.create({
+        userId,
+        deviceId,
+        classId: targetClassId,
+        status: 'ACTIVE',
+        heartbeatAt: new Date(),
+        expiresAt,
+      });
+    } catch (err: any) {
+      if (err?.code === 11000) {
+        const concurrent = await this.activeStreamModel.findOne({
+          userId,
+          status: 'ACTIVE',
+        });
+        if (concurrent && concurrent.deviceId !== deviceId) {
+          throw new ForbiddenException(
+            'Another device is currently watching a class. Stream restricted.',
+          );
+        }
+        await this.activeStreamModel.findOneAndUpdate(
+          { userId, deviceId, status: 'ACTIVE' },
+          { classId: targetClassId, heartbeatAt: new Date(), expiresAt },
         );
         return { success: true, recovered: true };
       }
+      throw err;
     }
-
-    // Recreate purged stream record in a controlled manner
-    await this.activeStreamModel.create({
-      userId,
-      deviceId,
-      classId: targetClassId,
-      status: 'ACTIVE',
-      heartbeatAt: new Date(),
-      expiresAt,
-    });
 
     console.log(
       `[Heartbeat] Controlled recovery: recreated purged stream for user=${userId.slice(-6)}, device=${deviceId.slice(0, 8)}..., class=${targetClassId.slice(-6)}`,
     );
 
     return { success: true, recovered: true, recreated: true };
+  }
+
+  private getPlaylistTicketSecret(): string {
+    const { accessSecret } = resolveJwtSecrets();
+    return crypto
+      .createHmac('sha256', accessSecret)
+      .update('zeitnah-hls-playlist-ticket-v1')
+      .digest('hex');
+  }
+
+  public generatePlaylistTicket(
+    userId: string,
+    classId: string,
+    ttlMs = 6 * 60 * 60 * 1000,
+  ): string {
+    const exp = Date.now() + ttlMs;
+    const payload = Buffer.from(
+      JSON.stringify({ userId: String(userId), classId: String(classId), exp }),
+      'utf8',
+    ).toString('base64url');
+    const sig = crypto
+      .createHmac('sha256', this.getPlaylistTicketSecret())
+      .update(payload)
+      .digest('base64url');
+    return `${payload}.${sig}`;
+  }
+
+  public verifyPlaylistTicket(
+    ticket?: string | null,
+    classId?: string,
+  ): { userId: string } | null {
+    if (!ticket || typeof ticket !== 'string') return null;
+    const parts = ticket.split('.');
+    if (parts.length !== 2) return null;
+    const [payloadB64, sigB64] = parts;
+    const expectedSig = crypto
+      .createHmac('sha256', this.getPlaylistTicketSecret())
+      .update(payloadB64)
+      .digest('base64url');
+    const sigBuf = Buffer.from(sigB64);
+    const expectedBuf = Buffer.from(expectedSig);
+    if (
+      sigBuf.length !== expectedBuf.length ||
+      !crypto.timingSafeEqual(sigBuf, expectedBuf)
+    ) {
+      return null;
+    }
+    try {
+      const parsed = JSON.parse(
+        Buffer.from(payloadB64, 'base64url').toString('utf8'),
+      );
+      if (
+        !parsed?.userId ||
+        typeof parsed.exp !== 'number' ||
+        Date.now() > parsed.exp
+      ) {
+        return null;
+      }
+      if (classId && parsed.classId !== String(classId)) {
+        return null;
+      }
+      return { userId: String(parsed.userId) };
+    } catch {
+      return null;
+    }
   }
 
   async stopStream(userId: string, deviceId: string, classId?: string) {
@@ -2885,10 +3024,17 @@ export class CoursesService {
     }
 
     let playbackUrl: string;
+    const cleanTargetPath = String(videoTarget).split('?')[0].trim().toLowerCase();
 
-    if (videoTarget.endsWith('.m3u8')) {
-      const baseUrl = process.env.API_URL || 'https://zeitnahacademy.com/api';
-      playbackUrl = `${baseUrl}/courses/video/${classId}/playlist.m3u8`;
+    if (cleanTargetPath.endsWith('.m3u8')) {
+      const rawBaseUrl = (process.env.API_URL || 'https://zeitnahacademy.com/api')
+        .trim()
+        .replace(/\/+$/, '');
+      const baseUrl = rawBaseUrl.endsWith('/api')
+        ? rawBaseUrl
+        : `${rawBaseUrl}/api`;
+      const ticket = this.generatePlaylistTicket(userId, classId);
+      playbackUrl = `${baseUrl}/courses/video/${classId}/playlist.m3u8?pt=${encodeURIComponent(ticket)}`;
     } else {
       // Fallback for MP4 videos that haven't been converted to HLS yet
       playbackUrl = await this.signedUrlService.generateSignedVideoUrl(
@@ -2907,7 +3053,12 @@ export class CoursesService {
     };
   }
 
-  async getSecurePlaylist(classId: string, userId: string): Promise<string> {
+  async getSecurePlaylist(
+    classId: string,
+    userId: string,
+    requestedChildKey?: string,
+    playlistTicket?: string,
+  ): Promise<string> {
     if (!Types.ObjectId.isValid(classId)) {
       throw new NotFoundException('Class not found');
     }
@@ -2966,7 +3117,46 @@ export class CoursesService {
       throw new NotFoundException('Video not found');
     }
 
-    return this.hlsService.getSecurePlaylist(videoTarget);
+    const rootNormalized =
+      typeof this.hlsService?.normalizeObjectKey === 'function'
+        ? this.hlsService.normalizeObjectKey(videoTarget)
+        : String(videoTarget).trim().replace(/^\/+/, '');
+    const rootFolderPrefix = rootNormalized.substring(
+      0,
+      rootNormalized.lastIndexOf('/') + 1,
+    );
+
+    let targetManifestKey = videoTarget;
+    if (requestedChildKey) {
+      const cleanChild = path.posix
+        .normalize(
+          (typeof this.hlsService?.normalizeObjectKey === 'function'
+            ? this.hlsService.normalizeObjectKey(requestedChildKey)
+            : String(requestedChildKey).trim()
+          ).replace(/^\/+/, ''),
+        );
+      if (
+        cleanChild.includes('..') ||
+        (rootFolderPrefix && !cleanChild.startsWith(rootFolderPrefix))
+      ) {
+        throw new BadRequestException('Invalid playlist variant key');
+      }
+      targetManifestKey = cleanChild;
+    }
+
+    const rawBaseUrl = (process.env.API_URL || 'https://zeitnahacademy.com/api')
+      .trim()
+      .replace(/\/+$/, '');
+    const baseUrl = rawBaseUrl.endsWith('/api')
+      ? rawBaseUrl
+      : `${rawBaseUrl}/api`;
+    const activeTicket =
+      playlistTicket || (userId ? this.generatePlaylistTicket(userId, classId) : '');
+
+    return this.hlsService.getSecurePlaylist(targetManifestKey, {
+      rewriteVariantPlaylistUrl: (childKey: string) =>
+        `${baseUrl}/courses/video/${classId}/playlist.m3u8?key=${encodeURIComponent(childKey)}${activeTicket ? `&pt=${encodeURIComponent(activeTicket)}` : ''}`,
+    });
   }
 
   async convertVideoToHls(classId: string) {
@@ -2992,6 +3182,20 @@ export class CoursesService {
       }
     }
 
+    if (!foundClass) {
+      throw new NotFoundException('Class not found');
+    }
+
+    const videoSource = this.getClassVideoSource(
+      course.type,
+      foundClass.videoSource,
+    );
+    if (videoSource !== 's3') {
+      throw new BadRequestException(
+        'Only S3-backed lessons can be converted to HLS',
+      );
+    }
+
     const videoTarget = foundClass?.videoUrl || foundClass?.videoId;
     if (!videoTarget) {
       throw new NotFoundException('Video not found');
@@ -3000,9 +3204,16 @@ export class CoursesService {
     const result = await this.hlsService.convertVideoToHls(videoTarget);
 
     if (result.success && result.hlsPath) {
-      // Update database with new HLS path
       foundClass.videoUrl = result.hlsPath;
-      await course.save();
+      if (typeof this.courseModel.updateOne === 'function') {
+        await this.courseModel.updateOne(
+          { _id: course._id },
+          { $set: { 'chapters.$[].classes.$[cls].videoUrl': result.hlsPath } },
+          { arrayFilters: [{ 'cls._id': foundClass._id }] },
+        );
+      } else {
+        await course.save();
+      }
     }
 
     return result;

@@ -7,7 +7,7 @@ import { normalizeUserRole } from "../../../utils/roleNavigation";
  * Premium loading screen for protected route authentication and role-restricted checks.
  */
 function ProtectedRoute({ children, allowedRoles, redirectTo = "/jobs" }) {
-  const { user, loading } = useContext(AuthContext);
+  const { user, loading, sessionUnavailable, retryAuth } = useContext(AuthContext);
   const location = useLocation();
 
   if (loading) {
@@ -37,6 +37,28 @@ function ProtectedRoute({ children, allowedRoles, redirectTo = "/jobs" }) {
         <p className="mt-5 text-xs font-semibold uppercase tracking-widest text-text-muted animate-pulse">
           Loading your workspace...
         </p>
+      </div>
+    );
+  }
+
+  if (!user && sessionUnavailable) {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center bg-bg-base text-text-primary px-6 text-center">
+        <div className="max-w-sm w-full rounded-2xl border border-border bg-surface-card p-6 space-y-4 shadow-xl">
+          <h2 className="font-heading font-bold text-lg text-text-primary">
+            Connection Interrupted
+          </h2>
+          <p className="text-sm text-text-secondary leading-relaxed">
+            Unable to verify your session right now due to a temporary network or server issue.
+          </p>
+          <button
+            type="button"
+            onClick={retryAuth}
+            className="w-full px-4 py-2.5 min-h-[44px] rounded-xl bg-brand-mint text-brand-navy font-bold text-xs uppercase tracking-wider hover:bg-brand-mint/90 transition-all cursor-pointer"
+          >
+            Retry Connection
+          </button>
+        </div>
       </div>
     );
   }

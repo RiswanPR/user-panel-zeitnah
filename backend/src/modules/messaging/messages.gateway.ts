@@ -8,9 +8,15 @@ import {
   ConnectedSocket,
 } from '@nestjs/websockets';
 import { Server, Socket } from 'socket.io';
-import { Logger } from '@nestjs/common';
+import { Logger, Optional } from '@nestjs/common';
+import { InjectModel } from '@nestjs/mongoose';
+import { Model, Types } from 'mongoose';
 import { JwtService } from '@nestjs/jwt';
 import { socketCorsConfig } from '../../config/cors.config';
+import {
+  Conversation,
+  ConversationDocument,
+} from './schemas/conversation.schema';
 
 @WebSocketGateway({
   cors: socketCorsConfig,
@@ -28,7 +34,12 @@ export class MessagesGateway
   // Track connected sockets per user: userId -> Set of socket IDs
   private userSockets: Map<string, Set<string>> = new Map();
 
-  constructor(private readonly jwtService: JwtService) {}
+  constructor(
+    private readonly jwtService: JwtService,
+    @Optional()
+    @InjectModel(Conversation.name)
+    private readonly conversationModel?: Model<ConversationDocument>,
+  ) {}
 
   async handleConnection(client: Socket) {
     try {
@@ -119,9 +130,34 @@ export class MessagesGateway
     @ConnectedSocket() client: Socket,
     @MessageBody() payload: { conversationId: string },
   ) {
-    if (payload?.conversationId) {
-      await client.join(`conversation_${payload.conversationId}`);
+    const userId = client.data?.userId ? String(client.data.userId) : '';
+    const conversationId = payload?.conversationId
+      ? String(payload.conversationId).trim()
+      : '';
+    if (!userId || !conversationId || !Types.ObjectId.isValid(conversationId)) {
+      return;
     }
+
+    if (this.conversationModel) {
+      const candidateUserIds: any[] = Types.ObjectId.isValid(userId)
+        ? [new Types.ObjectId(userId), userId]
+        : [userId];
+      const isMember = await this.conversationModel.exists({
+        _id: new Types.ObjectId(conversationId),
+        $or: [
+          { participants: { $in: candidateUserIds } },
+          { 'members.userId': { $in: candidateUserIds } },
+        ],
+      });
+      if (!isMember) {
+        this.logger.warn(
+          `Rejected unauthorized join_conversation room=${conversationId} by user=${userId}`,
+        );
+        return;
+      }
+    }
+
+    await client.join(`conversation_${conversationId}`);
   }
 
   @SubscribeMessage('leave_conversation')

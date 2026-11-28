@@ -306,13 +306,14 @@ export class LeaderboardService {
 
     // Top 20 Rule: cap visible total to at most 20
     const visibleTotal = Math.min(20, totalLearners);
+    const totalPages = Math.max(1, Math.ceil(visibleTotal / limit));
 
     return {
       topPodium,
       learners,
       totalLearners: visibleTotal,
-      page: 1,
-      totalPages: 1,
+      page,
+      totalPages,
       currentStudent: currentStudentTelemetry,
     };
   }
@@ -368,15 +369,46 @@ export class LeaderboardService {
     }
 
     const learningProgress = enrollment.learningProgress || {};
-    const classProgress = Array.isArray(enrollment.classProgress)
+    const rawClassProgress = Array.isArray(enrollment.classProgress)
       ? enrollment.classProgress
       : [];
+    const byClass = new Map<string, any>();
+    for (const rawItem of rawClassProgress) {
+      const item =
+        rawItem && typeof rawItem.toObject === 'function'
+          ? rawItem.toObject()
+          : rawItem;
+      const id = item?.classId ? String(item.classId) : '';
+      if (!id) continue;
+      const prev = byClass.get(id);
+      if (!prev) {
+        byClass.set(id, {
+          ...item,
+          classId: id,
+          watchedSeconds: Number(item.watchedSeconds) || 0,
+          completed: Boolean(item.completed),
+        });
+      } else {
+        byClass.set(id, {
+          ...prev,
+          ...item,
+          classId: id,
+          watchedSeconds: Math.max(
+            Number(prev.watchedSeconds) || 0,
+            Number(item.watchedSeconds) || 0,
+          ),
+          completed: Boolean(prev.completed || item.completed),
+        });
+      }
+    }
+    const classProgress = Array.from(byClass.values());
 
-    const totalWatchSeconds = classProgress.reduce(
-      (sum: number, item: any) => sum + (Number(item.watchedSeconds) || 0),
+    // Match CoursesService per-class watch-minute XP calculation
+    const watchMinutes = classProgress.reduce(
+      (sum: number, item: any) =>
+        sum + Math.floor(Math.max(0, Number(item.watchedSeconds) || 0) / 60),
       0,
     );
-    const watchMinutes = Math.floor(totalWatchSeconds / 60);
 
     const completedClasses =
       Number(learningProgress.completedClasses) ||

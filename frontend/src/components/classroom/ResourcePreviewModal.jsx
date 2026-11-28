@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { FileText, Download, X, Loader2, ExternalLink } from 'lucide-react';
 import { getUploadUrl } from '../../utils/courseUi';
@@ -6,22 +6,27 @@ import { getUploadUrl } from '../../utils/courseUi';
 export default function ResourcePreviewModal({ resource, onClose }) {
   const [iframeLoading, setIframeLoading] = useState(true);
 
-  if (!resource) return null;
+  useEffect(() => {
+    if (resource) {
+      setIframeLoading(true);
+    }
+  }, [resource]);
 
-  const fileUrl = getUploadUrl(resource.file);
-  const title = resource.title || 'Resource Document';
-  const type = (resource.type || 'DOCUMENT').toLowerCase();
+  const fileUrl = resource ? getUploadUrl(resource.file) : '';
+  const title = resource?.title || 'Resource Document';
+  const type = (resource?.type || 'DOCUMENT').toLowerCase();
 
   const isPdf =
     type === 'pdf' ||
-    (resource.file && String(resource.file).toLowerCase().endsWith('.pdf'));
+    (resource?.file && String(resource.file).toLowerCase().endsWith('.pdf'));
 
   const isImage =
     type === 'image' ||
-    /\.(png|jpe?g|webp|gif|svg)/i.test(String(resource.file || ''));
+    /\.(png|jpe?g|webp|gif|svg)/i.test(String(resource?.file || ''));
 
   return (
     <AnimatePresence>
+      {resource && (
       <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6">
         {/* Backdrop */}
         <motion.div
@@ -134,6 +139,7 @@ export default function ResourcePreviewModal({ resource, onClose }) {
           </div>
         </motion.div>
       </div>
+      )}
     </AnimatePresence>
   );
 }

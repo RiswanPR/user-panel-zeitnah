@@ -52,7 +52,8 @@ export default function LessonTabs({
   const userId = user?.userId || user?._id || user?.id || 'guest';
   const durationSeconds = Math.max(
     parseDurationToSeconds(currentClass?.duration),
-    normalizeToSeconds(classProgress?.durationSeconds || 0)
+    normalizeToSeconds(classProgress?.durationSeconds || 0),
+    Math.ceil(normalizeToSeconds(currentVideoTime || 0))
   );
 
   // ══════════════════════════════════════════════════════════

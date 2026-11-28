@@ -16,7 +16,7 @@ export class UpdateClassProgressDto {
   @IsOptional()
   @IsNumber({ allowNaN: false, allowInfinity: false })
   @Min(0)
-  @Max(86400)
+  @Max(172800)
   totalPlayedSeconds?: number;
 
   @IsOptional()

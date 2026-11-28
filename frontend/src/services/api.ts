@@ -329,10 +329,11 @@ api.interceptors.response.use(
       error.name === "AbortError" ||
       error.message === "Duplicate request cancelled"
     ) {
+      const rawError: any = error as any;
       const cancelledError: any =
-        error instanceof Error
-          ? error
-          : new Error(error?.message || "Request cancelled");
+        rawError instanceof Error
+          ? rawError
+          : new Error(rawError?.message || "Request cancelled");
       if (!cancelledError.name || cancelledError.name === "Error") {
         cancelledError.name = "CanceledError";
       }

@@ -9,12 +9,10 @@ import {
 } from '@nestjs/websockets';
 import { Server, Socket } from 'socket.io';
 import { JwtService } from '@nestjs/jwt';
+import { socketCorsConfig } from '../../../config/cors.config';
 
 @WebSocketGateway({
-  cors: {
-    origin: '*', // Should be restricted in production
-    credentials: true,
-  },
+  cors: socketCorsConfig,
   namespace: '/community',
 })
 export class CommunityGateway
@@ -37,10 +35,18 @@ export class CommunityGateway
       }
 
       const payload = this.jwtService.verify(token);
+      const userId =
+        payload?.userId || payload?._id || payload?.id || payload?.sub;
+      if (!userId) {
+        client.disconnect();
+        return;
+      }
+
       client.data.user = payload;
+      client.data.userId = String(userId);
 
       // Join user's personal room for direct notifications
-      client.join(`user_${payload.sub || payload._id}`);
+      await client.join(`user_${String(userId)}`);
     } catch (error) {
       client.disconnect();
     }
@@ -51,22 +57,22 @@ export class CommunityGateway
   }
 
   @SubscribeMessage('join_course_room')
-  handleJoinCourseRoom(
+  async handleJoinCourseRoom(
     @MessageBody() data: { courseId: string },
     @ConnectedSocket() client: Socket,
   ) {
-    if (data.courseId) {
-      client.join(`course_${data.courseId}`);
+    if (data?.courseId) {
+      await client.join(`course_${data.courseId}`);
     }
   }
 
   @SubscribeMessage('leave_course_room')
-  handleLeaveCourseRoom(
+  async handleLeaveCourseRoom(
     @MessageBody() data: { courseId: string },
     @ConnectedSocket() client: Socket,
   ) {
-    if (data.courseId) {
-      client.leave(`course_${data.courseId}`);
+    if (data?.courseId) {
+      await client.leave(`course_${data.courseId}`);
     }
   }
 

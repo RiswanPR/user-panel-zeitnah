@@ -421,7 +421,7 @@ export default function VideoStage({
                 src={videoData.playbackUrl}
                 refreshUrl={onRefreshPlaybackUrl}
                 watermarkData={videoData.watermarkData}
-                initialTime={Number(classProgress?.lastPositionSeconds || 0)}
+                initialTime={isClassCompleted ? 0 : Number(classProgress?.lastPositionSeconds || 0)}
                 onProgress={onProgressUpdate}
                 onEnded={onVideoEnded}
                 playerRef={s3PlayerRef}
@@ -668,9 +668,26 @@ export default function VideoStage({
               </>
             )
           ) : (
-            <div className="flex flex-col items-center justify-center p-6 text-center text-text-muted space-y-2">
-              <Lock className="w-8 h-8 text-white/20" />
-              <p className="text-sm font-medium">Video is not available for this lesson.</p>
+            <div className="flex flex-col items-center justify-center p-6 text-center text-white space-y-3">
+              <div className="w-12 h-12 rounded-2xl bg-rose-500/10 border border-rose-500/20 text-rose-400 flex items-center justify-center">
+                <WifiOff className="w-6 h-6" />
+              </div>
+              <p className="text-sm font-semibold">
+                Secure video session could not be loaded.
+              </p>
+              <p className="text-xs text-text-muted max-w-sm">
+                Please check your connection and retry to fetch a fresh playback token.
+              </p>
+              {onVdoReload && (
+                <button
+                  type="button"
+                  onClick={onVdoReload}
+                  className="inline-flex items-center gap-2 px-4 py-2 min-h-[44px] rounded-xl bg-brand-mint text-brand-navy font-bold text-xs uppercase tracking-wider hover:bg-brand-mint/90 transition-all cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  Retry Video
+                </button>
+              )}
             </div>
           )}
         </div>

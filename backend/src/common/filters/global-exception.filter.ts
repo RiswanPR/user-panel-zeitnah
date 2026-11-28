@@ -101,7 +101,7 @@ export class GlobalExceptionFilter implements ExceptionFilter {
     }
 
     const sanitizedUrl = request.url
-      ? request.url.replace(/([?&]token=)[^&]+/gi, '$1[REDACTED]')
+      ? request.url.replace(/([?&](?:token|pt)=)[^&]+/gi, '$1[REDACTED]')
       : request.url;
 
     const errorResponse = {

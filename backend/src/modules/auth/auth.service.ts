@@ -148,11 +148,20 @@ export class AuthService {
   private readonly refreshTokenExpiresIn = (process.env
     .JWT_REFRESH_EXPIRES_IN || '90d') as StringValue;
 
+  private readonly accessTokenExpiryMs =
+    Number(process.env.JWT_ACCESS_EXPIRES_IN_MS) ||
+    parseDurationToMs(this.accessTokenExpiresIn) ||
+    15 * 60 * 1000;
+
   private readonly refreshTokenExpiryMs =
     Number(process.env.JWT_SESSION_EXPIRES_IN_MS) ||
     Number(process.env.JWT_REFRESH_EXPIRES_IN_MS) ||
     parseDurationToMs(this.refreshTokenExpiresIn) ||
     DEFAULT_SESSION_EXPIRY_MS;
+
+  public getAccessTokenExpiryMs(): number {
+    return this.accessTokenExpiryMs;
+  }
 
   public getRefreshTokenExpiryMs(): number {
     return this.refreshTokenExpiryMs;
@@ -570,14 +579,14 @@ export class AuthService {
     );
 
     const refreshToken = this.jwtService.sign(
-      { ...basePayload, tokenType: 'refresh' },
+      { jti: crypto.randomUUID(), ...basePayload, tokenType: 'refresh' },
       {
         secret: this.refreshTokenSecret,
         expiresIn: this.refreshTokenExpiresIn,
       },
     );
 
-    const refreshTokenHash = await bcrypt.hash(refreshToken, 10);
+    const refreshTokenHash = this.hashRefreshToken(refreshToken);
 
     return {
       accessToken,
@@ -588,6 +597,37 @@ export class AuthService {
 
       refreshTokenExpiry: new Date(Date.now() + this.refreshTokenExpiryMs),
     };
+  }
+
+  private hashRefreshToken(token: string): string {
+    return `sha256:${crypto.createHash('sha256').update(token).digest('hex')}`;
+  }
+
+  private async verifyRefreshTokenHash(
+    rawToken: string,
+    storedHash?: string | null,
+  ): Promise<boolean> {
+    if (!rawToken || !storedHash) {
+      return false;
+    }
+
+    if (storedHash.startsWith('sha256:') || /^[0-9a-f]{64}$/i.test(storedHash)) {
+      const expectedHex = storedHash.startsWith('sha256:')
+        ? storedHash.slice(7)
+        : storedHash;
+      if (expectedHex.length !== 64) {
+        return false;
+      }
+      const actualBuf = crypto.createHash('sha256').update(rawToken).digest();
+      const expectedBuf = Buffer.from(expectedHex, 'hex');
+      if (actualBuf.length !== expectedBuf.length) {
+        return false;
+      }
+      return crypto.timingSafeEqual(actualBuf, expectedBuf);
+    }
+
+    // Legacy pre-rollout bcrypt hash compatibility
+    return bcrypt.compare(rawToken, storedHash);
   }
 
   private isSessionExpired(device: UserDevice): boolean {
@@ -625,12 +665,16 @@ export class AuthService {
     userId: any,
     deviceId: string,
     isExistingDevice: boolean,
-    devicePayload: UserDevice,
+    devicePayload: UserDevice | undefined,
     removedDeviceIds: string[],
     extraSetFields: Record<string, any>,
   ) {
     const pullIds = Array.from(
-      new Set(removedDeviceIds.filter((id) => Boolean(id) && id !== deviceId)),
+      new Set(
+        removedDeviceIds.filter(
+          (id) => Boolean(id) && (!isExistingDevice || id !== deviceId),
+        ),
+      ),
     );
     if (pullIds.length > 0) {
       await this.userModel.updateOne(
@@ -639,7 +683,7 @@ export class AuthService {
       );
     }
 
-    if (isExistingDevice) {
+    if (isExistingDevice && devicePayload) {
       await this.userModel.updateOne(
         { _id: userId, 'devices.deviceId': deviceId },
         {
@@ -660,12 +704,20 @@ export class AuthService {
       return;
     }
 
+    if (devicePayload) {
+      await this.userModel.updateOne(
+        { _id: userId },
+        {
+          $set: extraSetFields,
+          $push: { devices: devicePayload },
+        },
+      );
+      return;
+    }
+
     await this.userModel.updateOne(
       { _id: userId },
-      {
-        $set: extraSetFields,
-        $push: { devices: devicePayload },
-      },
+      { $set: extraSetFields },
     );
   }
 
@@ -823,11 +875,8 @@ export class AuthService {
     if (user.account_Status?.isActive === false) {
       throw new UnauthorizedException('Account inactive');
     }
-    if (user.account_Status?.isVerified === false) {
-      throw new UnauthorizedException('Account not verified');
-    }
 
-    // VERIFY OTP WITH ATTEMPT LIMIT
+    // VERIFY OTP WITH ATTEMPT LIMIT (also activates newly registered unverified users)
     await this.verifyUserOtpOrThrow(user, data.otp);
 
     // =========================
@@ -931,7 +980,7 @@ export class AuthService {
       user._id,
       data.deviceId,
       Boolean(existingDevice),
-      device!,
+      device,
       removedDeviceIds,
       {
         otp: null,
@@ -1543,7 +1592,7 @@ export class AuthService {
       user._id,
       data.deviceId,
       Boolean(existingDevice),
-      device!,
+      device,
       removedDeviceIds,
       {
         otp: null,
@@ -1686,7 +1735,7 @@ export class AuthService {
       throw new UnauthorizedException('Refresh token expired');
     }
 
-    const isCurrentValid = await bcrypt.compare(
+    const isCurrentValid = await this.verifyRefreshTokenHash(
       refreshToken,
       device.refreshToken,
     );
@@ -1699,7 +1748,7 @@ export class AuthService {
       device.tokenRotatedAt &&
       Date.now() - new Date(device.tokenRotatedAt).getTime() < 15000
     ) {
-      isPreviousValid = await bcrypt.compare(
+      isPreviousValid = await this.verifyRefreshTokenHash(
         refreshToken,
         device.previousRefreshToken,
       );
@@ -1714,23 +1763,24 @@ export class AuthService {
       throw new UnauthorizedException('Invalid refresh token');
     }
 
-    const tokens = await this.generateAuthTokens(user, payload.deviceId);
-    const rotatedAt = new Date();
+    let tokens = await this.generateAuthTokens(user, payload.deviceId);
+    let rotatedAt = new Date();
+    let activeHashFilter = device.refreshToken;
 
     // Atomic CAS guard on current refreshToken hash so concurrent rotations cannot overwrite a winner
-    const updateResult: any = await this.userModel.updateOne(
+    let updateResult: any = await this.userModel.updateOne(
       {
         _id: user._id,
         devices: {
           $elemMatch: {
             deviceId: payload.deviceId,
-            refreshToken: device.refreshToken,
+            refreshToken: activeHashFilter,
           },
         },
       },
       {
         $set: {
-          'devices.$.previousRefreshToken': device.refreshToken,
+          'devices.$.previousRefreshToken': activeHashFilter,
           'devices.$.tokenRotatedAt': rotatedAt,
           'devices.$.refreshToken': tokens.refreshTokenHash,
           'devices.$.refreshTokenExpiry': tokens.refreshTokenExpiry,
@@ -1741,11 +1791,56 @@ export class AuthService {
     );
 
     if (updateResult && updateResult.matchedCount === 0) {
-      this.logAuthEvent('REFRESH_TOKEN_CONCURRENT_CONFLICT', {
-        userId: payload.userId,
-        deviceId: payload.deviceId,
-      });
-      throw new UnauthorizedException('Refresh token already rotated');
+      // Check once whether another concurrent request just rotated this token within the 15s grace window
+      const latestUser = await this.userModel.findById(payload.userId).lean();
+      const latestDevice = latestUser?.devices?.find(
+        (d) => d.deviceId === payload.deviceId,
+      );
+      const graceValid =
+        latestDevice &&
+        latestDevice.refreshToken &&
+        latestDevice.previousRefreshToken &&
+        latestDevice.tokenRotatedAt &&
+        Date.now() - new Date(latestDevice.tokenRotatedAt).getTime() < 15000 &&
+        (await this.verifyRefreshTokenHash(
+          refreshToken,
+          latestDevice.previousRefreshToken,
+        ));
+
+      if (graceValid && latestDevice) {
+        activeHashFilter = latestDevice.refreshToken;
+        tokens = await this.generateAuthTokens(user, payload.deviceId);
+        rotatedAt = new Date();
+        updateResult = await this.userModel.updateOne(
+          {
+            _id: user._id,
+            devices: {
+              $elemMatch: {
+                deviceId: payload.deviceId,
+                refreshToken: activeHashFilter,
+              },
+            },
+          },
+          {
+            $set: {
+              'devices.$.previousRefreshToken': activeHashFilter,
+              'devices.$.tokenRotatedAt': rotatedAt,
+              'devices.$.refreshToken': tokens.refreshTokenHash,
+              'devices.$.refreshTokenExpiry': tokens.refreshTokenExpiry,
+              'devices.$.lastSeen': rotatedAt,
+              'account_Status.lastSeen': rotatedAt,
+            },
+          },
+        );
+      }
+
+      if (updateResult && updateResult.matchedCount === 0) {
+        this.logAuthEvent('REFRESH_TOKEN_CONCURRENT_CONFLICT', {
+          userId: payload.userId,
+          deviceId: payload.deviceId,
+        });
+        throw new UnauthorizedException('Refresh token already rotated');
+      }
     }
 
     await this.auditLogsService.record({
@@ -1892,35 +1987,67 @@ export class AuthService {
     };
   }
 
-  async logout(userData: AuthenticatedUser) {
-    const user = await this.userModel.findById(userData.userId);
+  async logout(userData?: AuthenticatedUser, refreshToken?: string) {
+    let targetUserId = userData?.userId;
+    let targetDeviceId = userData?.deviceId;
 
-    if (!user) {
-      throw new UnauthorizedException('User not found');
+    if (!targetUserId && refreshToken) {
+      try {
+        const verified = this.jwtService.verify<RefreshTokenPayload>(
+          refreshToken,
+          {
+            secret: this.refreshTokenSecret,
+            ignoreExpiration: true,
+          },
+        );
+        if (verified?.userId && verified?.deviceId) {
+          targetUserId = verified.userId;
+          targetDeviceId = verified.deviceId;
+        }
+      } catch {
+        // Malformed or invalid refresh token during logout: cookies are still cleared by controller
+      }
     }
 
-    // REMOVE DEVICE
-    user.devices = user.devices.filter(
-      (device) => device.deviceId !== userData.deviceId,
-    );
+    if (!targetUserId) {
+      return {
+        message: 'Logout successful',
+        success: true,
+      };
+    }
 
-    await this.userModel.updateOne(
-      { _id: user._id },
-      { $pull: { devices: { deviceId: userData.deviceId } } },
-    );
+    const user = await this.userModel.findById(targetUserId);
+
+    if (!user) {
+      return {
+        message: 'Logout successful',
+        success: true,
+      };
+    }
+
+    if (targetDeviceId) {
+      user.devices = user.devices.filter(
+        (device) => device.deviceId !== targetDeviceId,
+      );
+
+      await this.userModel.updateOne(
+        { _id: user._id },
+        { $pull: { devices: { deviceId: targetDeviceId } } },
+      );
+    }
 
     await this.auditLogsService.record({
       actor: user._id,
       action: 'LOGOUT',
       entityType: 'auth',
       entityId: user._id.toString(),
-      deviceId: userData.deviceId,
+      deviceId: targetDeviceId,
       message: 'User logged out',
     });
 
     this.logAuthEvent('LOGOUT_SUCCESS', {
-      userId: userData.userId,
-      deviceId: userData.deviceId,
+      userId: targetUserId,
+      deviceId: targetDeviceId,
     });
 
     return {

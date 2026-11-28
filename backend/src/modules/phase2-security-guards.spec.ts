@@ -297,6 +297,7 @@ describe('Phase 2 Security Hardening — CSRF, OTP Caps, Proxy & Endpoint Guards
 
       const mockActiveStreamModel = {
         findOneAndUpdate: jest.fn().mockResolvedValue({}),
+        updateMany: jest.fn().mockResolvedValue({ modifiedCount: 1 }),
       };
       const coursesService = new CoursesService(
         {} as any,
@@ -337,9 +338,11 @@ describe('Phase 2 Security Hardening — CSRF, OTP Caps, Proxy & Endpoint Guards
         { user: null },
       );
       expect(ok).toEqual({ success: true });
-      expect(mockActiveStreamModel.findOneAndUpdate).toHaveBeenCalledWith(
+      expect(mockActiveStreamModel.updateMany).toHaveBeenCalledWith(
         { userId: 'user-123', deviceId: 'dev-1', status: 'ACTIVE', classId },
-        expect.objectContaining({ status: 'ENDED' }),
+        expect.objectContaining({
+          $set: expect.objectContaining({ status: 'ENDED' }),
+        }),
       );
     });
 

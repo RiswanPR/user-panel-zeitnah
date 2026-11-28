@@ -543,11 +543,28 @@ export function calculateStreak(activityDates: string[] = []) {
     .sort()
     .reverse();
 
+  if (!uniqueDates.length) {
+    return 0;
+  }
+
+  const todayKey = new Date().toISOString().slice(0, 10);
+  const yesterdayKey = new Date(Date.now() - 86400000)
+    .toISOString()
+    .slice(0, 10);
+
+  // Streak is only active if the latest activity occurred today or yesterday UTC
+  if (uniqueDates[0] !== todayKey && uniqueDates[0] !== yesterdayKey) {
+    return 0;
+  }
+
   let streak = 1;
 
   for (let index = 1; index < uniqueDates.length; index += 1) {
     const previous = new Date(`${uniqueDates[index - 1]}T00:00:00.000Z`);
     const current = new Date(`${uniqueDates[index]}T00:00:00.000Z`);
+    if (Number.isNaN(previous.getTime()) || Number.isNaN(current.getTime())) {
+      break;
+    }
     const diffDays = Math.round(
       (previous.getTime() - current.getTime()) / 86400000,
     );
@@ -689,6 +706,44 @@ export function awardPoints(
   };
 }
 
+export function deduplicateClassProgressEntries(entries: any[] = []): any[] {
+  const byClass = new Map<string, any>();
+  for (const rawItem of Array.isArray(entries) ? entries : []) {
+    const item =
+      rawItem && typeof rawItem.toObject === 'function'
+        ? rawItem.toObject()
+        : rawItem;
+    const id = item?.classId ? String(item.classId) : '';
+    if (!id) continue;
+    const prev = byClass.get(id);
+    if (!prev) {
+      byClass.set(id, {
+        ...item,
+        classId: id,
+        watchedSeconds: Number(item.watchedSeconds) || 0,
+        coveredSeconds: Number(item.coveredSeconds) || 0,
+        completed: Boolean(item.completed),
+      });
+      continue;
+    }
+    byClass.set(id, {
+      ...prev,
+      ...item,
+      classId: id,
+      watchedSeconds: Math.max(
+        Number(prev.watchedSeconds) || 0,
+        Number(item.watchedSeconds) || 0,
+      ),
+      coveredSeconds: Math.max(
+        Number(prev.coveredSeconds) || 0,
+        Number(item.coveredSeconds) || 0,
+      ),
+      completed: Boolean(prev.completed || item.completed),
+    });
+  }
+  return Array.from(byClass.values());
+}
+
 export function syncGamificationStats(user: any) {
   const gamification = ensureGamification(user);
   const courses = Array.isArray(user.course) ? user.course : [];
@@ -699,10 +754,19 @@ export function syncGamificationStats(user: any) {
   let totalWatchSeconds = 0;
 
   courses.forEach((course: any) => {
+    const status = String(course?.status || '').trim().toLowerCase();
+    if (
+      course?.accessRevoked === true ||
+      status === 'revoked' ||
+      status === 'removed'
+    ) {
+      return;
+    }
+
     const learningProgress = course.learningProgress || {};
-    const classProgress = Array.isArray(course.classProgress)
-      ? course.classProgress
-      : [];
+    const classProgress = deduplicateClassProgressEntries(
+      Array.isArray(course.classProgress) ? course.classProgress : [],
+    );
 
     completedClasses += classProgress.filter((item: any) =>
       Boolean(item.completed),

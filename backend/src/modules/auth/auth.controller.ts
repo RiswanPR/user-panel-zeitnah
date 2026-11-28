@@ -28,6 +28,7 @@ import { RegisterVerifyOtpDto } from './dto/register-verify-otp.dto';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
 
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { OptionalJwtAuthGuard } from '../../common/guards/optional-jwt-auth.guard';
 import { Throttle } from '@nestjs/throttler';
 import { getTrustedClientIp } from '../../config/proxy.config';
 
@@ -115,7 +116,16 @@ export class AuthController {
     const cookieOptions = this.getAuthCookieOptions(req);
     const NINETY_DAYS_MS = 90 * 24 * 60 * 60 * 1000;
     const FIFTEEN_MINUTES_MS = 15 * 60 * 1000;
+    const accessTokenMaxAge =
+      (typeof this.authService?.getAccessTokenExpiryMs === 'function'
+        ? this.authService.getAccessTokenExpiryMs()
+        : null) ||
+      Number(process.env.JWT_ACCESS_EXPIRES_IN_MS) ||
+      FIFTEEN_MINUTES_MS;
     const refreshTokenMaxAge =
+      (typeof this.authService?.getRefreshTokenExpiryMs === 'function'
+        ? this.authService.getRefreshTokenExpiryMs()
+        : null) ||
       Number(process.env.JWT_SESSION_EXPIRES_IN_MS) ||
       Number(process.env.JWT_REFRESH_EXPIRES_IN_MS) ||
       NINETY_DAYS_MS;
@@ -123,7 +133,7 @@ export class AuthController {
     if (token) {
       res.cookie('token', token, {
         ...cookieOptions,
-        maxAge: FIFTEEN_MINUTES_MS,
+        maxAge: accessTokenMaxAge,
       });
     }
 
@@ -373,12 +383,14 @@ export class AuthController {
   }
 
   @Post('logout')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(OptionalJwtAuthGuard)
   logout(
-    @Req() req: AuthenticatedRequest,
+    @Req() req: Request & { user?: AuthenticatedUser },
     @Res({ passthrough: true }) res: Response,
   ) {
+    const cookieRefreshToken =
+      (req as any)?.cookies?.refreshToken || (req as any)?.body?.refreshToken;
     this.clearAuthCookies(res, req);
-    return this.authService.logout(req.user);
+    return this.authService.logout(req.user, cookieRefreshToken);
   }
 }

@@ -311,6 +311,10 @@ export class User {
           type: Date,
         },
 
+        endDate: {
+          type: Date,
+        },
+
         pendingBalance: {
           type: Number,
           default: 0,
@@ -319,6 +323,25 @@ export class User {
         accessBlocked: {
           type: Boolean,
           default: false,
+        },
+
+        canAccess: {
+          type: Boolean,
+        },
+
+        holdReason: {
+          type: String,
+          default: '',
+        },
+
+        denialReason: {
+          type: String,
+          default: '',
+        },
+
+        removalReason: {
+          type: String,
+          default: '',
         },
 
         learningProgress: {
@@ -463,9 +486,19 @@ export class User {
 
     enrollmentEndDate?: Date;
 
+    endDate?: Date;
+
     pendingBalance?: number;
 
     accessBlocked?: boolean;
+
+    canAccess?: boolean;
+
+    holdReason?: string;
+
+    denialReason?: string;
+
+    removalReason?: string;
 
     learningProgress: {
       totalClasses: number;
@@ -1331,6 +1364,39 @@ export class User {
     isBlocked: boolean;
     isDeleted: boolean;
   };
+
+  @Prop({ type: Boolean, default: false })
+  feeAccessDenied?: boolean;
+
+  @Prop({ type: Boolean, default: false })
+  feeBlocked?: boolean;
+
+  @Prop({ type: String, default: '' })
+  accessStatus?: string;
+
+  @Prop({ type: String, default: '' })
+  accessReason?: string;
+
+  @Prop({ type: String, default: '' })
+  feeAccessReason?: string;
+
+  @Prop({ type: String, default: '' })
+  lastAccessActionReason?: string;
+
+  @Prop({ type: Date })
+  feeDeadline?: Date;
+
+  @Prop({ type: Date })
+  enrollmentEndDate?: Date;
+
+  @Prop({ type: Date })
+  End_Date?: Date;
+
+  @Prop({ type: Boolean, default: false })
+  accessBlocked?: boolean;
+
+  @Prop({ type: Boolean })
+  canAccess?: boolean;
 }
 export const UserSchema = SchemaFactory.createForClass(User);
 

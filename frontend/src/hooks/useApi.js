@@ -52,6 +52,12 @@ export function useApi(url, {
   const [error, setError] = useState(null);
   const abortRef = useRef(null);
   const mountedRef = useRef(true);
+  const onSuccessRef = useRef(onSuccess);
+  const onErrorRef = useRef(onError);
+  useEffect(() => {
+    onSuccessRef.current = onSuccess;
+    onErrorRef.current = onError;
+  }, [onSuccess, onError]);
 
   const fetchData = useCallback(async (showLoading = true) => {
     if (!url) return;
@@ -84,7 +90,7 @@ export function useApi(url, {
           setData(result);
           setError(null);
           setLoading(false);
-          onSuccess?.(result);
+          onSuccessRef.current?.(result);
         }
       } catch (err) {
         if (
@@ -98,7 +104,7 @@ export function useApi(url, {
         if (mountedRef.current) {
           setError(err);
           setLoading(false);
-          onError?.(err);
+          onErrorRef.current?.(err);
         }
       }
       return;
@@ -157,7 +163,7 @@ export function useApi(url, {
       if (mountedRef.current && !subscriberController.signal.aborted) {
         setData(result);
         setError(null);
-        onSuccess?.(result);
+        onSuccessRef.current?.(result);
       }
     } catch (err) {
       if (
@@ -170,7 +176,7 @@ export function useApi(url, {
       }
       if (mountedRef.current) {
         setError(err);
-        onError?.(err);
+        onErrorRef.current?.(err);
       }
     } finally {
       pendingRequests.delete(url);
@@ -178,7 +184,7 @@ export function useApi(url, {
         setLoading(false);
       }
     }
-  }, [url, cacheTTL, retries, onSuccess, onError]);
+  }, [url, cacheTTL, retries]);
 
   // Initial fetch
   useEffect(() => {

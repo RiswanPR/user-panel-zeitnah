@@ -7,7 +7,8 @@ import {
   clearErrorBuffer,
   getBrowserInfo,
 } from '../../utils/errorCapture';
-import { storage } from '../../services/storage';
+import { storage, getApiBaseUrl } from '../../services/storage';
+import { getRefreshedToken } from '../../services/api';
 
 // ── Severity Config ──
 const SEVERITIES = [
@@ -47,11 +48,16 @@ function isTroubleshootAuthorized() {
   } catch {}
   // Admin role check from token
   try {
-    const token = storage.getItem('token');
+    const token = storage.getAccessToken() || storage.getItem('token');
     if (token) {
-      const payload = JSON.parse(atob(token.split('.')[1]));
-      const role = String(payload?.role || payload?.primaryRole || '').toLowerCase();
-      if (role === 'admin') return true;
+      const part = token.split('.')[1];
+      if (part) {
+        const b64 = part.replace(/-/g, '+').replace(/_/g, '/');
+        const padded = b64 + '='.repeat((4 - (b64.length % 4)) % 4);
+        const payload = JSON.parse(atob(padded));
+        const role = String(payload?.role || payload?.primaryRole || '').toLowerCase();
+        if (role === 'admin') return true;
+      }
     }
   } catch {}
   return false;
@@ -153,15 +159,30 @@ export default function TroubleshootReporter() {
 
       const buffer = errorData || getErrorBuffer();
       const browserInfo = getBrowserInfo();
-      const token = await storage.getAccessToken();
-      const baseURL =
-        import.meta.env.VITE_API_BASE_URL || 'https://zeitnahacademy.com/api';
+      let token = storage.getAccessToken();
+      if ((!token || storage.isAccessTokenExpired()) && (storage.getRefreshToken() || storage.getSessionExpiresAt())) {
+        try {
+          token = await getRefreshedToken();
+        } catch {
+          // Proceed with cookie auth if available
+        }
+      }
+      const baseURL = getApiBaseUrl();
 
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 20000); // 20s timeout
 
+      const sanitizedNetworkErrors = (buffer.networkErrors || []).slice(-20).map((entry) => ({
+        method: String(entry?.method || 'GET'),
+        url: String(entry?.url || ''),
+        ...(typeof entry?.status === 'number' ? { status: entry.status } : {}),
+        message: String(entry?.message || 'Request failed'),
+        timestamp: String(entry?.timestamp || new Date().toISOString()),
+      }));
+
       const res = await fetch(`${baseURL}/troubleshoot/report`, {
         method: 'POST',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
@@ -172,9 +193,9 @@ export default function TroubleshootReporter() {
           title: title.trim(),
           description: description.trim(),
           pageUrl: window.location.href,
-          consoleErrors: buffer.consoleErrors.slice(-30),
-          networkErrors: buffer.networkErrors.slice(-20),
-          unhandledErrors: buffer.unhandledErrors.slice(-20),
+          consoleErrors: (buffer.consoleErrors || []).slice(-30),
+          networkErrors: sanitizedNetworkErrors,
+          unhandledErrors: (buffer.unhandledErrors || []).slice(-20),
           browserInfo,
         }),
         signal: controller.signal,
