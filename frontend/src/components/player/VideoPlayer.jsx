@@ -84,6 +84,7 @@ export const VideoPlayer = ({ src, refreshUrl, watermarkData, onProgress, onEnde
   const hlsRef = useRef(null);
   const initialTimeRef = useRef(initialTime);
   const activeSrcRef = useRef(src);
+  const pendingInternalSrcRef = useRef(null);
 
   // Sync activeSrcRef when src prop changes
   useEffect(() => {
@@ -241,12 +242,15 @@ export const VideoPlayer = ({ src, refreshUrl, watermarkData, onProgress, onEnde
     if (refreshUrl && typeof refreshUrl === 'function') {
       try {
         const freshUrl = await refreshUrl();
+        if (generation !== recoveryGenerationRef.current) return;
         if (freshUrl) {
+          pendingInternalSrcRef.current = freshUrl;
           activeSrcRef.current = freshUrl;
           effectiveSrc = freshUrl;
           logRecoveryTelemetry('HARD_REBUILD_URL_REFRESHED', { newUrl: freshUrl.substring(0, 60) + '...' });
         }
       } catch (err) {
+        if (generation !== recoveryGenerationRef.current) return;
         logRecoveryTelemetry('HARD_REBUILD_URL_REFRESH_FAILED', { error: err.message });
       }
     }
@@ -785,6 +789,18 @@ export const VideoPlayer = ({ src, refreshUrl, watermarkData, onProgress, onEnde
 
   // ── INITIAL MEDIA PIPELINE SETUP ──
   useEffect(() => {
+    if (src && pendingInternalSrcRef.current === src) {
+      pendingInternalSrcRef.current = null;
+      activeSrcRef.current = src;
+      return undefined;
+    }
+    pendingInternalSrcRef.current = null;
+    recoveryGenerationRef.current += 1;
+    if (rebuildTimeoutRef.current) {
+      clearTimeout(rebuildTimeoutRef.current);
+      rebuildTimeoutRef.current = null;
+    }
+
     setPlaybackError(false);
     setErrorType('unknown');
     setAutoRetryCountdown(null);

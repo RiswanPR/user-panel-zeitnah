@@ -41,5 +41,6 @@ import { EmailModule } from '../../common/email/email.module';
   ],
   controllers: [CoursesController],
   providers: [CoursesService, HlsService],
+  exports: [CoursesService],
 })
 export class CoursesModule {}

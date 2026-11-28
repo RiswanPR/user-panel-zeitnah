@@ -58,4 +58,28 @@ describe('Phase 4 Frontend Remediation Contracts', () => {
     assert.ok(useApi.includes('onSuccessRef'));
     assert.ok(useApi.includes('onErrorRef'));
   });
+
+  it('Hardens VideoPlayer refresh race, S3 replay completion parity, notes cleanup, and telemetry credentials', () => {
+    const player = readSrc('src/components/player/VideoPlayer.jsx');
+    assert.ok(player.includes('pendingInternalSrcRef'));
+    assert.ok(player.includes('recoveryGenerationRef.current += 1'));
+
+    const classView = readSrc('src/pages/courses/ClassView.jsx');
+    assert.ok(classView.includes('completedPersisted'));
+    assert.ok(classView.includes('!wasCompletedBeforeSave'));
+    assert.ok(!classView.match(/refreshPlaybackUrl[\s\S]{0,250}setVideoData\(videoRes\.data\)/));
+
+    const tabs = readSrc('src/components/classroom/LessonTabs.jsx');
+    assert.ok(tabs.includes('localStorage.removeItem(`zeitnah_notes_${classId}`)'));
+
+    for (const rel of [
+      'src/utils/errorCapture.ts',
+      'src/utils/errorLogger.ts',
+      'src/components/GlobalErrorBoundary.jsx',
+      'src/components/common/FeatureErrorBoundary.jsx',
+    ]) {
+      const content = readSrc(rel);
+      assert.ok(/credentials:\s*['"]include['"]/.test(content), `${rel} missing credentials: 'include'`);
+    }
+  });
 });

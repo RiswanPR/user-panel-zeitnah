@@ -178,5 +178,68 @@ describe('LeaderboardService', () => {
       expect(c.currentStudent.courseXp).toBe(215);
       expect(c.currentStudent.rank).toBe(1);
     });
+
+    it('should exclude revoked/fee-blocked courses and use last-wins duplicate enrollment', async () => {
+      const mockUser = {
+        _id: 'user-1',
+        course: [
+          {
+            courseId: 'course-101',
+            learningProgress: { totalClasses: 10, completedClasses: 1 },
+            classProgress: [
+              { classId: 'cls-1', watchedSeconds: 60, completed: false },
+            ],
+          },
+          {
+            courseId: 'course-101',
+            status: 'active',
+            learningProgress: { totalClasses: 10, completedClasses: 2 },
+            classProgress: [
+              { classId: 'cls-1', watchedSeconds: 600, completed: true },
+            ],
+          },
+          {
+            courseId: 'course-202',
+            accessRevoked: true,
+            learningProgress: { totalClasses: 5, completedClasses: 5 },
+            classProgress: [],
+          },
+        ],
+      };
+
+      mockUserModel.findById.mockResolvedValue(mockUser);
+      mockCourseModel.find.mockResolvedValue([
+        {
+          _id: 'course-101',
+          name: 'Active Course',
+          coverImage: '',
+          type: 'Recording',
+        },
+      ]);
+      mockUserModel.find.mockReturnValue({
+        select: jest.fn().mockReturnThis(),
+        lean: jest.fn().mockResolvedValue([
+          {
+            _id: 'user-1',
+            createdAt: new Date('2025-01-01'),
+            course: mockUser.course,
+          },
+          {
+            _id: 'user-revoked',
+            createdAt: new Date('2025-01-01'),
+            course: [
+              { courseId: 'course-101', feeBlocked: true, classProgress: [] },
+            ],
+          },
+        ]),
+      });
+
+      const result = await service.getMyCoursesLeaderboard('user-1');
+      expect(result.courses).toHaveLength(1);
+      expect(result.courses[0].courseId).toBe('course-101');
+      expect(result.courses[0].learnerCount).toBe(1);
+      // Last-wins entry has 600s = 10 min (10 XP) + 2 completed classes (50 XP) = 60 XP
+      expect(result.courses[0].currentStudent.courseXp).toBe(60);
+    });
   });
 });

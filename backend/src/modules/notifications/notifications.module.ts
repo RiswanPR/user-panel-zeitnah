@@ -19,11 +19,14 @@ import {
 import { NotificationsService } from './notifications.service';
 import { NotificationsController } from './notifications.controller';
 import { AnnouncementsModule } from '../announcements/announcements.module';
+import { resolveJwtSecrets } from '../auth/jwt-secrets.util';
 
 @Module({
   imports: [
-    JwtModule.register({
-      secret: process.env.JWT_SECRET || 'secret',
+    JwtModule.registerAsync({
+      useFactory: () => ({
+        secret: resolveJwtSecrets().accessSecret,
+      }),
     }),
     MongooseModule.forFeature([
       { name: User.name, schema: UserSchema },

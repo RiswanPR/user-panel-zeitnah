@@ -16,6 +16,7 @@ import {
   NetworkConnectionSchema,
 } from '../network/schemas/connection.schema';
 import { AwsModule } from '../../common/aws/aws.module';
+import { resolveJwtSecrets } from '../auth/jwt-secrets.util';
 import { ModerationModule } from '../moderation/moderation.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { MessagingService } from './messaging.service';
@@ -24,8 +25,10 @@ import { MessagesGateway } from './messages.gateway';
 
 @Module({
   imports: [
-    JwtModule.register({
-      secret: process.env.JWT_SECRET || 'secret',
+    JwtModule.registerAsync({
+      useFactory: () => ({
+        secret: resolveJwtSecrets().accessSecret,
+      }),
     }),
     MongooseModule.forFeature([
       { name: Conversation.name, schema: ConversationSchema },
@@ -42,4 +45,4 @@ import { MessagesGateway } from './messages.gateway';
   providers: [MessagingService, MessagesGateway],
   exports: [MessagingService, MessagesGateway, MongooseModule],
 })
-export class MessagingModule {}
+export class MessagingModule { }

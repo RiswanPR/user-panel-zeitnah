@@ -90,6 +90,7 @@ class GlobalErrorBoundary extends React.Component {
       const token = await storage.getAccessToken();
       fetch(`${getApiBaseUrl()}/error-reports`, {
         method: "POST",
+        credentials: "include",
         headers: {
           "Content-Type": "application/json",
           ...(token ? { "Authorization": `Bearer ${token}` } : {})

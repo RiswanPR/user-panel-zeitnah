@@ -371,7 +371,11 @@ describe('Phase 2 Security Hardening — CSRF, OTP Caps, Proxy & Endpoint Guards
         }),
       });
       await expect(
-        service.getAnnouncementById(annId.toHexString(), userId.toHexString(), 'student'),
+        service.getAnnouncementById(
+          annId.toHexString(),
+          userId.toHexString(),
+          'student',
+        ),
       ).rejects.toThrow(NotFoundException);
 
       // Published TEACHERS announcement requested by student -> ForbiddenException
@@ -384,7 +388,11 @@ describe('Phase 2 Security Hardening — CSRF, OTP Caps, Proxy & Endpoint Guards
         }),
       });
       await expect(
-        service.getAnnouncementById(annId.toHexString(), userId.toHexString(), 'student'),
+        service.getAnnouncementById(
+          annId.toHexString(),
+          userId.toHexString(),
+          'student',
+        ),
       ).rejects.toThrow(ForbiddenException);
 
       // Published STUDENTS announcement requested by student -> allowed
@@ -406,10 +414,11 @@ describe('Phase 2 Security Hardening — CSRF, OTP Caps, Proxy & Endpoint Guards
     });
 
     it('SupportController.submitTicket applies OptionalJwtAuthGuard', () => {
-      const guards = Reflect.getMetadata(
-        GUARDS_METADATA,
-        SupportController.prototype.submitTicket,
-      );
+      const submitTicketMethod = Object.getOwnPropertyDescriptor(
+        SupportController.prototype,
+        'submitTicket',
+      )?.value;
+      const guards = Reflect.getMetadata(GUARDS_METADATA, submitTicketMethod);
       expect(guards).toContain(OptionalJwtAuthGuard);
     });
   });

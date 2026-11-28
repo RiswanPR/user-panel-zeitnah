@@ -147,6 +147,7 @@ const clearLessonRuntimeRefs = (refs) => {
       sessionElapsed: 0,
       lastTickTime: 0,
       maxCoveredSeconds: 0,
+      completedPersisted: false,
       hasTriggeredCompletionModal: false,
       pendingCompletion: null,
     };
@@ -473,6 +474,7 @@ function ClassView() {
     sessionElapsed: 0,
     lastTickTime: 0,
     maxCoveredSeconds: 0,
+    completedPersisted: false,
     hasTriggeredCompletionModal: false,
   });
   const dataRef = useRef(null);
@@ -741,13 +743,13 @@ function ClassView() {
     }
   }, [activeClassId, loadWorkspace]);
 
-  // S3 playback URL refresh callback
+  // S3 playback URL refresh callback — return refreshed URL directly to VideoPlayer
+  // without mutating videoData so in-flight pipeline rebuilds are not torn down by a src prop reset.
   const refreshPlaybackUrl = useCallback(async () => {
     if (!activeClassId) return null;
     try {
       const videoRes = await api.get(`/courses/video/${activeClassId}`);
       if (videoRes.data?.playbackUrl) {
-        setVideoData(videoRes.data);
         return videoRes.data.playbackUrl;
       }
       return null;
@@ -997,6 +999,7 @@ function ClassView() {
       watchedSeconds: initial?.watchedSeconds || 0,
     };
     s3ProgressRef.current.maxCoveredSeconds = initial?.coveredSeconds || 0;
+    s3ProgressRef.current.completedPersisted = Boolean(initial?.completed);
     latestSnapshotRef.current = initial && lessonId
       ? createProgressSnapshot({
         classId: lessonId,
@@ -1649,7 +1652,12 @@ function ClassView() {
         return;
       }
       if (!shouldSave || s3State.saveInFlight) {
-        if (s3State.saveInFlight && isEnding && !s3State.hasTriggeredCompletionModal) {
+        if (
+          s3State.saveInFlight &&
+          isEnding &&
+          !s3State.hasTriggeredCompletionModal &&
+          !s3State.completedPersisted
+        ) {
           s3State.pendingCompletion = {
             currentTime: effectiveCurrentTime,
             duration: effectiveDuration,
@@ -1681,12 +1689,20 @@ function ClassView() {
       api
         .post(endpoint, body)
         .then((res) => {
+          const wasCompletedBeforeSave = Boolean(s3State.completedPersisted);
+          if (res.data?.classProgress?.completed || body.completed) {
+            s3State.completedPersisted = true;
+          }
           if (sendClassId === activeClassIdRef.current) {
             setProgressState(res.data);
             setSyncState("saved");
 
-            // Chapter Completion & Autoplay Trigger (Cross-Chapter Enabled)
-            if (isEnding && !s3State.hasTriggeredCompletionModal) {
+            // Chapter Completion & Autoplay Trigger (only on first completion, matching VdoCipher)
+            if (
+              !wasCompletedBeforeSave &&
+              (res.data?.classProgress?.completed || body.completed) &&
+              !s3State.hasTriggeredCompletionModal
+            ) {
               s3State.hasTriggeredCompletionModal = true;
               triggerLessonCompletionEffectsRef.current?.();
             }

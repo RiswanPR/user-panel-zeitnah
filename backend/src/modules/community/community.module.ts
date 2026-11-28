@@ -136,6 +136,8 @@ import { CommunityGateway } from './gateways/community.gateway';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { OrganizationsModule } from '../organizations/organizations.module';
 import { ModerationModule } from '../moderation/moderation.module';
+import { CoursesModule } from '../courses/courses.module';
+import { resolveJwtSecrets } from '../auth/jwt-secrets.util';
 import { User, UserSchema } from '../auth/schemas/user.schema';
 
 @Module({
@@ -143,6 +145,7 @@ import { User, UserSchema } from '../auth/schemas/user.schema';
     NotificationsModule,
     OrganizationsModule,
     ModerationModule,
+    CoursesModule,
     MongooseModule.forFeature([
       { name: User.name, schema: UserSchema },
       { name: Post.name, schema: PostSchema },
@@ -195,7 +198,11 @@ import { User, UserSchema } from '../auth/schemas/user.schema';
       },
     ]),
     AwsModule,
-    JwtModule.register({ secret: process.env.JWT_SECRET || 'secret' }),
+    JwtModule.registerAsync({
+      useFactory: () => ({
+        secret: resolveJwtSecrets().accessSecret,
+      }),
+    }),
   ],
   controllers: [
     PostController,

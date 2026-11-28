@@ -381,17 +381,19 @@ export class CommunityMediaJobService implements OnModuleInit, OnModuleDestroy {
     const startTime = Date.now();
 
     // Active worker lease heartbeat (Section 11 & 12)
-    const heartbeatTimer = setInterval(async () => {
-      try {
-        await this.jobModel.updateOne(
-          { _id: job._id, lockedBy: this.workerId, status: 'PROCESSING' },
-          { $set: { lockedAt: new Date() } },
-        );
-      } catch (hbErr: any) {
-        this.logger.warn(
-          `Heartbeat update failed for Job ${job._id}: ${hbErr.message}`,
-        );
-      }
+    const heartbeatTimer = setInterval(() => {
+      void (async () => {
+        try {
+          await this.jobModel.updateOne(
+            { _id: job._id, lockedBy: this.workerId, status: 'PROCESSING' },
+            { $set: { lockedAt: new Date() } },
+          );
+        } catch (hbErr: any) {
+          this.logger.warn(
+            `Heartbeat update failed for Job ${job._id}: ${hbErr.message}`,
+          );
+        }
+      })();
     }, 15000);
 
     try {

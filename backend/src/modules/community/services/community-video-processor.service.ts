@@ -148,11 +148,12 @@ export class CommunityVideoProcessorService {
             ),
           );
         } else if (code !== 0) {
-          const err: any = new Error(
-            `Process ${binary} exited with code ${code}: ${stderr.slice(-500)}`,
+          const err = Object.assign(
+            new Error(
+              `Process ${binary} exited with code ${code}: ${stderr.slice(-500)}`,
+            ),
+            { code, stderr },
           );
-          err.code = code;
-          err.stderr = stderr;
           reject(err);
         } else {
           resolve({ stdout, stderr });
@@ -317,9 +318,9 @@ export class CommunityVideoProcessorService {
 
     let trimEnd =
       options.trimEnd !== undefined &&
-      options.trimEnd !== null &&
-      !isNaN(Number(options.trimEnd)) &&
-      Number(options.trimEnd) > 0
+        options.trimEnd !== null &&
+        !isNaN(Number(options.trimEnd)) &&
+        Number(options.trimEnd) > 0
         ? Number(options.trimEnd)
         : probe.duration;
 
@@ -473,7 +474,7 @@ export class CommunityVideoProcessorService {
         const musicStart = Math.max(0, Number(audioConfig?.musicStart ?? 0));
         const musicEnd =
           audioConfig?.musicEnd !== undefined &&
-          Number(audioConfig.musicEnd) > musicStart
+            Number(audioConfig.musicEnd) > musicStart
             ? Number(audioConfig.musicEnd)
             : musicStart + targetDuration;
 
@@ -497,17 +498,17 @@ export class CommunityVideoProcessorService {
           '[vout]',
           ...(hasAudioOut
             ? [
-                '-map',
-                '[aout]',
-                '-c:a',
-                'aac',
-                '-b:a',
-                '128k',
-                '-ar',
-                '48000',
-                '-ac',
-                '2',
-              ]
+              '-map',
+              '[aout]',
+              '-c:a',
+              'aac',
+              '-b:a',
+              '128k',
+              '-ar',
+              '48000',
+              '-ac',
+              '2',
+            ]
             : ['-an']),
           '-c:v',
           'libx264',
@@ -543,17 +544,17 @@ export class CommunityVideoProcessorService {
           '[vout]',
           ...(hasAudioOut
             ? [
-                '-map',
-                '[aout]',
-                '-c:a',
-                'aac',
-                '-b:a',
-                '128k',
-                '-ar',
-                '48000',
-                '-ac',
-                '2',
-              ]
+              '-map',
+              '[aout]',
+              '-c:a',
+              'aac',
+              '-b:a',
+              '128k',
+              '-ar',
+              '48000',
+              '-ac',
+              '2',
+            ]
             : ['-an']),
           '-c:v',
           'libx264',
@@ -579,7 +580,7 @@ export class CommunityVideoProcessorService {
       const musicStart = Math.max(0, Number(audioConfig?.musicStart ?? 0));
       const musicEnd =
         audioConfig?.musicEnd !== undefined &&
-        Number(audioConfig.musicEnd) > musicStart
+          Number(audioConfig.musicEnd) > musicStart
           ? Number(audioConfig.musicEnd)
           : musicStart + targetDuration;
 
@@ -635,7 +636,7 @@ export class CommunityVideoProcessorService {
       const musicStart = Math.max(0, Number(audioConfig?.musicStart ?? 0));
       const musicEnd =
         audioConfig?.musicEnd !== undefined &&
-        Number(audioConfig.musicEnd) > musicStart
+          Number(audioConfig.musicEnd) > musicStart
           ? Number(audioConfig.musicEnd)
           : musicStart + targetDuration;
 
@@ -743,31 +744,31 @@ export class CommunityVideoProcessorService {
       const audioArgs = probe.hasAudio
         ? origVol !== 1.0
           ? [
-              '-map',
-              '0:a:0',
-              '-c:a',
-              'aac',
-              '-b:a',
-              '128k',
-              '-ar',
-              '48000',
-              '-ac',
-              '2',
-              '-af',
-              `volume=${origVol.toFixed(2)}`,
-            ]
+            '-map',
+            '0:a:0',
+            '-c:a',
+            'aac',
+            '-b:a',
+            '128k',
+            '-ar',
+            '48000',
+            '-ac',
+            '2',
+            '-af',
+            `volume=${origVol.toFixed(2)}`,
+          ]
           : [
-              '-map',
-              '0:a:0',
-              '-c:a',
-              'aac',
-              '-b:a',
-              '128k',
-              '-ar',
-              '48000',
-              '-ac',
-              '2',
-            ]
+            '-map',
+            '0:a:0',
+            '-c:a',
+            'aac',
+            '-b:a',
+            '128k',
+            '-ar',
+            '48000',
+            '-ac',
+            '2',
+          ]
         : ['-an'];
 
       ffmpegArgs = [

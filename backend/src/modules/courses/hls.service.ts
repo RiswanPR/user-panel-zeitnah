@@ -243,7 +243,9 @@ export class HlsService {
         typeof response.ContentLength === 'number' &&
         response.ContentLength > MAX_MANIFEST_BYTES
       ) {
-        throw new BadRequestException('HLS playlist manifest exceeds size limit');
+        throw new BadRequestException(
+          'HLS playlist manifest exceeds size limit',
+        );
       }
 
       const playlistContent = await response.Body.transformToString();
@@ -273,19 +275,30 @@ export class HlsService {
 
           // Sign URI="..." attributes in tags such as #EXT-X-KEY, #EXT-X-MAP, #EXT-X-MEDIA
           if (trimmed.startsWith('#')) {
-            const uriMatch = trimmed.match(/URI="([^"]+)"/i);
-            if (!uriMatch || !uriMatch[1]) {
+            const matches = Array.from(line.matchAll(/URI="([^"]+)"/gi));
+            if (matches.length === 0) {
               return line;
             }
-            const targetKey = this.resolvePlaylistChildKey(
-              folderPrefix,
-              uriMatch[1],
-            );
-            const signedUri = await signOrProxyChild(targetKey);
-            return line.replace(
-              /URI="([^"]+)"/i,
-              `URI="${signedUri}"`,
-            );
+            let rewritten = '';
+            let lastIndex = 0;
+            for (const match of matches) {
+              const matchIndex = match.index ?? 0;
+              const rawUri = match[1];
+              rewritten += line.slice(lastIndex, matchIndex);
+              if (rawUri) {
+                const targetKey = this.resolvePlaylistChildKey(
+                  folderPrefix,
+                  rawUri,
+                );
+                const signedUri = await signOrProxyChild(targetKey);
+                rewritten += `URI="${signedUri}"`;
+              } else {
+                rewritten += match[0];
+              }
+              lastIndex = matchIndex + match[0].length;
+            }
+            rewritten += line.slice(lastIndex);
+            return rewritten;
           }
 
           // Sign media segments (.ts, .m4s, .mp4, .aac) or route variant manifests (.m3u8) back through playlist signer

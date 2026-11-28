@@ -468,10 +468,9 @@ describe('Production Remediation P0–P3 Verification Suite', () => {
 
       // Proactive token refresh during playback
       expect(content).toContain('getRefreshedToken');
-      // Token-aware guard before keepalive fetch
-      expect(content).toContain(
-        'Token already expired; do not send expired token beacon',
-      );
+      // Token/cookie-aware guard before keepalive fetch
+      expect(content).toContain('hasActiveKeepaliveAuth');
+      expect(content).toContain('flushSnapshotWithKeepalive');
       // Visibility and unmount use interceptor-aware persistProgress
       expect(content).toContain('void persistProgress({ force: true });');
     });

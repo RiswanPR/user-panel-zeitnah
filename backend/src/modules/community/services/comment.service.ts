@@ -11,6 +11,7 @@ import { PostRepository } from '../repositories/mongo-post.repository';
 import { NotificationsService } from '../../notifications/notifications.service';
 import { OrganizationsService } from '../../organizations/organizations.service';
 import { ModerationService } from '../../moderation/moderation.service';
+import { PostType } from '../domain/post.model';
 
 function resolveUserId(userOrId: any): string {
   if (!userOrId) return '';
@@ -91,7 +92,7 @@ export class CommentService {
     );
 
     const isReel =
-      post.type === 'VIDEO' ||
+      post.type === PostType.VIDEO ||
       (Array.isArray(post.media) &&
         post.media.some((m: any) => m?.type === 'video'));
     const targetUrl = isReel

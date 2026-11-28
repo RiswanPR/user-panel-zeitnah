@@ -79,11 +79,17 @@ export class PostService {
   ): Promise<void> {
     if (!entity || typeof entity !== 'object') return;
     if (entity.organization?.logo) {
-      const signedLogo = await this.signImageField(entity.organization.logo, cache);
+      const signedLogo = await this.signImageField(
+        entity.organization.logo,
+        cache,
+      );
       if (signedLogo) entity.organization.logo = signedLogo;
     }
     if (entity.author?.avatar) {
-      const signedAvatar = await this.signImageField(entity.author.avatar, cache);
+      const signedAvatar = await this.signImageField(
+        entity.author.avatar,
+        cache,
+      );
       if (signedAvatar) entity.author.avatar = signedAvatar;
     }
   }
@@ -512,7 +518,7 @@ export class PostService {
         }
         const isValid = this.stickerService
           ? this.stickerService.isValidStickerId(layer.stickerId)
-          : !/[\/\\]|\.\.|^https?:|^data:/i.test(layer.stickerId) &&
+          : !/[/\\]|\.\.|^https?:|^data:/i.test(layer.stickerId) &&
             (VALID_CURATED_STICKER_IDS as readonly string[]).includes(
               layer.stickerId,
             );
@@ -1033,7 +1039,7 @@ export class PostService {
       );
 
       updatePayload.media = validatedMedia;
-      if (post.type !== 'POLL') {
+      if (post.type !== PostType.POLL) {
         updatePayload.type =
           validatedMedia.length > 0
             ? (validatedMedia[0].type.toUpperCase() as PostType)
@@ -1137,7 +1143,7 @@ export class PostService {
       if (post && post.authorId && String(post.authorId) !== String(userId)) {
         try {
           const isReel =
-            post.type === 'VIDEO' ||
+            post.type === PostType.VIDEO ||
             (Array.isArray(post.media) &&
               post.media.some((m: any) => m?.type === 'video'));
           const targetUrl = isReel

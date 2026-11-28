@@ -54,6 +54,15 @@ export class CatalogueTitleRequestService {
     return (title || '').trim().toLowerCase().replace(/\s+/g, ' ');
   }
 
+  private static hasDisallowedTitleCharacters(value: string): boolean {
+    if (value.includes('<') || value.includes('>')) return true;
+    for (let i = 0; i < value.length; i += 1) {
+      const code = value.charCodeAt(i);
+      if (code <= 0x1f || code === 0x7f) return true;
+    }
+    return false;
+  }
+
   /**
    * Submits a custom title request for administrator review.
    * Enforces:
@@ -103,7 +112,7 @@ export class CatalogueTitleRequestService {
     }
 
     // Reject control characters (0x00-0x1F, 0x7F), HTML tags (< >), and newlines
-    if (/[\x00-\x1F\x7F<>]/.test(rawTitle)) {
+    if (CatalogueTitleRequestService.hasDisallowedTitleCharacters(rawTitle)) {
       throw new BadRequestException(
         'Title label must be single-line plain text without control or HTML characters.',
       );
@@ -268,7 +277,9 @@ export class CatalogueTitleRequestService {
       );
     }
 
-    if (/[\x00-\x1F\x7F<>]/.test(trimmedTitle) || /[\r\n]/.test(trimmedTitle)) {
+    if (
+      CatalogueTitleRequestService.hasDisallowedTitleCharacters(trimmedTitle)
+    ) {
       throw new BadRequestException(
         'Title label must be single-line plain text without control or HTML characters.',
       );

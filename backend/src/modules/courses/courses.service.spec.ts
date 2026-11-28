@@ -1296,7 +1296,7 @@ describe('CoursesService — My Learning & Role Resilience', () => {
       ).rejects.toThrow(BadRequestException);
     });
 
-    it('27. Uses targeted positional course.$ update, preserves unrelated gamification fields, and handles absent/null __v', async () => {
+    it('27. Uses targeted enrollment index course.<idx> update, preserves unrelated gamification fields, and handles absent/null __v', async () => {
       mockCourseModel.findOne.mockResolvedValue(makeMismatchCourse());
       mockUserModel.updateOne.mockResolvedValue({
         acknowledged: true,
@@ -1320,14 +1320,14 @@ describe('CoursesService — My Learning & Role Resilience', () => {
         mockUserModel.updateOne.mock.calls[0];
       expect(filterMissingV).toEqual({
         _id: userMissingVersion._id,
-        'course.courseId': courseId.toString(),
+        'course.0.courseId': courseId.toString(),
         __v: { $exists: false },
       });
       expect(docMissingV.$inc).toEqual({ __v: 1 });
       expect(docMissingV.$set.course).toBeUndefined();
       expect(docMissingV.$set.gamification).toBeUndefined();
-      expect(docMissingV.$set['course.$.classProgress']).toBeDefined();
-      expect(docMissingV.$set['course.$.learningProgress']).toBeDefined();
+      expect(docMissingV.$set['course.0.classProgress']).toBeDefined();
+      expect(docMissingV.$set['course.0.learningProgress']).toBeDefined();
       expect(
         docMissingV.$set['gamification.profileCompletionRewards'],
       ).toBeUndefined();
@@ -1350,6 +1350,46 @@ describe('CoursesService — My Learning & Role Resilience', () => {
       expect(filterNullV.__v).toBeNull();
       expect(docNullV.$set.__v).toBe(1);
       expect(docNullV.$inc).toBeUndefined();
+    });
+
+    it('29. Duplicate course enrollments target the matched last-wins enrollment index rather than course.$', async () => {
+      mockCourseModel.findOne.mockResolvedValue(makeMismatchCourse());
+      mockUserModel.updateOne.mockResolvedValue({
+        acknowledged: true,
+        matchedCount: 1,
+        modifiedCount: 1,
+      });
+
+      const dupUser = makeMismatchUser({
+        course: [
+          {
+            courseId: courseId.toString(),
+            courseName: 'Stale Duplicate',
+            classProgress: [],
+            activityDates: [],
+          },
+          {
+            courseId: courseId.toString(),
+            courseName: 'Authoritative Last Entry',
+            classProgress: [],
+            activityDates: [],
+          },
+        ],
+      });
+      mockUserModel.findById.mockResolvedValueOnce(dupUser);
+
+      await service.updateClassProgress(class600Id, userId, {
+        currentTimeSeconds: 180,
+        durationSeconds: 600,
+        totalCoveredSeconds: 180,
+        totalPlayedSeconds: 180,
+      });
+
+      const [dupFilter, dupDoc] = mockUserModel.updateOne.mock.calls[0];
+      expect(dupFilter['course.1.courseId']).toBe(courseId.toString());
+      expect(dupDoc.$set['course.1.classProgress']).toBeDefined();
+      expect(dupDoc.$set['course.0.classProgress']).toBeUndefined();
+      expect(dupDoc.$set['course.$.classProgress']).toBeUndefined();
     });
 
     it('28. Read-side endpoints deduplicate classProgress entries consistently across course, chapters, chapter classes, and class view', async () => {

@@ -42,6 +42,7 @@ export const logClientError = async (errorData: {
     const token = await storage.getAccessToken();
     await fetch(`${baseURL}/error-reports`, {
       method: "POST",
+      credentials: "include",
       headers: {
         "Content-Type": "application/json",
         ...(token ? { "Authorization": `Bearer ${token}` } : {})

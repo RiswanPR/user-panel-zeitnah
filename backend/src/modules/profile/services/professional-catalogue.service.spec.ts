@@ -16,6 +16,8 @@ import {
 describe('ProfessionalCatalogueService (Phase 5: User Panel DB Integration)', () => {
   let service: ProfessionalCatalogueService;
   let mockRepository: jest.Mocked<CatalogueRepository>;
+  let findActiveDepartmentsMock: jest.Mock;
+  let findActiveTitlesMock: jest.Mock;
 
   const sampleDbDepartments: RawCatalogueDepartmentRecord[] = [
     {
@@ -66,11 +68,14 @@ describe('ProfessionalCatalogueService (Phase 5: User Panel DB Integration)', ()
   ];
 
   beforeEach(() => {
+    findActiveDepartmentsMock = jest
+      .fn()
+      .mockResolvedValue([...sampleDbDepartments]);
+    findActiveTitlesMock = jest.fn().mockResolvedValue([...sampleDbTitles]);
+
     mockRepository = {
-      findActiveDepartments: jest
-        .fn()
-        .mockResolvedValue([...sampleDbDepartments]),
-      findActiveTitles: jest.fn().mockResolvedValue([...sampleDbTitles]),
+      findActiveDepartments: findActiveDepartmentsMock,
+      findActiveTitles: findActiveTitlesMock,
       findAllTitles: jest.fn().mockResolvedValue([...sampleDbTitles]),
       getCollectionCounts: jest.fn().mockResolvedValue({
         departments: sampleDbDepartments.length,
@@ -88,8 +93,8 @@ describe('ProfessionalCatalogueService (Phase 5: User Panel DB Integration)', ()
     it('should successfully load catalogue from database repository', async () => {
       const catalogue = await service.loadCatalogue();
 
-      expect(mockRepository.findActiveDepartments).toHaveBeenCalledTimes(1);
-      expect(mockRepository.findActiveTitles).toHaveBeenCalledTimes(1);
+      expect(findActiveDepartmentsMock).toHaveBeenCalledTimes(1);
+      expect(findActiveTitlesMock).toHaveBeenCalledTimes(1);
 
       expect(catalogue.version).toBe('2026.1');
       expect(catalogue.departments).toHaveLength(2);
@@ -381,30 +386,30 @@ describe('ProfessionalCatalogueService (Phase 5: User Panel DB Integration)', ()
   describe('4. Cache TTL, Refresh Resilience & Concurrency Guarding', () => {
     it('should serve cached snapshot within TTL (5 minutes) without re-querying MongoDB', async () => {
       await service.loadCatalogue();
-      expect(mockRepository.findActiveDepartments).toHaveBeenCalledTimes(1);
+      expect(findActiveDepartmentsMock).toHaveBeenCalledTimes(1);
 
       // Second call immediately -> should be served from memory cache
       const secondCall = await service.loadCatalogue();
-      expect(mockRepository.findActiveDepartments).toHaveBeenCalledTimes(1);
+      expect(findActiveDepartmentsMock).toHaveBeenCalledTimes(1);
       expect(service.getActiveSource()).toBe('CACHE');
       expect(secondCall.summary.totalDepartments).toBe(2);
     });
 
     it('should query MongoDB again after cache TTL expires', async () => {
       await service.loadCatalogue();
-      expect(mockRepository.findActiveDepartments).toHaveBeenCalledTimes(1);
+      expect(findActiveDepartmentsMock).toHaveBeenCalledTimes(1);
 
       // Simulate TTL expiration
       service.invalidateCache();
 
       await service.loadCatalogue();
-      expect(mockRepository.findActiveDepartments).toHaveBeenCalledTimes(2);
+      expect(findActiveDepartmentsMock).toHaveBeenCalledTimes(2);
       expect(service.getActiveSource()).toBe('DATABASE');
     });
 
     it('should prevent concurrent refresh storms (promise deduplication mutex)', async () => {
       let resolveDepts: any;
-      mockRepository.findActiveDepartments.mockImplementationOnce(
+      findActiveDepartmentsMock.mockImplementationOnce(
         () =>
           new Promise((resolve) => {
             resolveDepts = resolve;
@@ -422,8 +427,8 @@ describe('ProfessionalCatalogueService (Phase 5: User Panel DB Integration)', ()
       const results = await Promise.all(promises);
 
       // Verify repository was queried exactly ONCE, not 10 times
-      expect(mockRepository.findActiveDepartments).toHaveBeenCalledTimes(1);
-      expect(mockRepository.findActiveTitles).toHaveBeenCalledTimes(1);
+      expect(findActiveDepartmentsMock).toHaveBeenCalledTimes(1);
+      expect(findActiveTitlesMock).toHaveBeenCalledTimes(1);
 
       results.forEach((res) => {
         expect(res.departments).toHaveLength(2);

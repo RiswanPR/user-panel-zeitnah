@@ -55,7 +55,9 @@ describe('Phase 3 Enrollment/Fee Access Consistency & Auth Geolocation Hardening
             videoId: 'secret-video-id',
             videoUrl: 'videos/secret.m3u8',
             videoSource: 's3',
-            exercises: [{ title: 'Notes', file: 'exercises/notes.pdf', type: 'pdf' }],
+            exercises: [
+              { title: 'Notes', file: 'exercises/notes.pdf', type: 'pdf' },
+            ],
             toObject() {
               return { ...this };
             },
@@ -103,7 +105,9 @@ describe('Phase 3 Enrollment/Fee Access Consistency & Auth Geolocation Hardening
         { provide: getModelToken(CourseEnquiry.name), useValue: {} },
         {
           provide: SignedUrlService,
-          useValue: { generateSignedImageUrl: jest.fn(async (u) => `signed:${u}`) },
+          useValue: {
+            generateSignedImageUrl: jest.fn(async (u) => `signed:${u}`),
+          },
         },
         { provide: HlsService, useValue: { getSecurePlaylist: jest.fn() } },
         { provide: EmailService, useValue: {} },
@@ -125,7 +129,13 @@ describe('Phase 3 Enrollment/Fee Access Consistency & Auth Geolocation Hardening
           classProgress: [{ classId: classIdPaid.toString(), completed: true }],
         },
       ],
-      gamification: { totalPoints: 0, completedCourses: 0, completedClasses: 0, totalWatchMinutes: 0, activityDates: [] },
+      gamification: {
+        totalPoints: 0,
+        completedCourses: 0,
+        completedClasses: 0,
+        totalWatchMinutes: 0,
+        activityDates: [],
+      },
     });
     mockCourseModel.find.mockResolvedValue([c]);
     mockCourseModel.findById.mockResolvedValue(c);
@@ -135,7 +145,7 @@ describe('Phase 3 Enrollment/Fee Access Consistency & Auth Geolocation Hardening
     expect(myCourses.courses[0].feeBlocked).toBe(false);
     expect(myCourses.courses[0].learningProgress).toBeNull();
     expect(myCourses.courses[0].chapters[0].locked).toBe(true);
-    expect((myCourses.courses[0].chapters[0] as any).classes).toBeUndefined();
+    expect(myCourses.courses[0].chapters[0].classes).toBeUndefined();
 
     const chaptersRes = await service.getCourseChapters(
       courseIdRevoked.toString(),
@@ -165,7 +175,13 @@ describe('Phase 3 Enrollment/Fee Access Consistency & Auth Geolocation Hardening
           classProgress: [],
         },
       ],
-      gamification: { totalPoints: 0, completedCourses: 0, completedClasses: 0, totalWatchMinutes: 0, activityDates: [] },
+      gamification: {
+        totalPoints: 0,
+        completedCourses: 0,
+        completedClasses: 0,
+        totalWatchMinutes: 0,
+        activityDates: [],
+      },
     });
     mockCourseModel.find.mockResolvedValue([c]);
     mockCourseModel.findById.mockResolvedValue(c);
@@ -217,8 +233,13 @@ describe('Phase 3 Enrollment/Fee Access Consistency & Auth Geolocation Hardening
 
   it('AuthService.findLocationByIp uses HTTPS geolocation endpoint instead of plain HTTP', async () => {
     const getSpy = jest.spyOn(axios, 'get').mockResolvedValue({
-      data: { success: true, city: 'Bengaluru', region: 'Karnataka', country: 'India' },
-    } as any);
+      data: {
+        success: true,
+        city: 'Bengaluru',
+        region: 'Karnataka',
+        country: 'India',
+      },
+    });
 
     const authService = new AuthService(
       { findOne: jest.fn(), findById: jest.fn() } as any,

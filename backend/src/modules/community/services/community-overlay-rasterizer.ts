@@ -503,7 +503,7 @@ export function renderTextLayerPng(
           x > cardWidth - radius &&
           y > cardHeight - radius &&
           (x - (cardWidth - radius)) ** 2 + (y - (cardHeight - radius)) ** 2 >
-            radius ** 2
+          radius ** 2
         )
           inside = false;
 
@@ -616,7 +616,7 @@ export function renderStickerPng(
   }
 
   // Reject paths, URLs, data URLs, non-alphanumeric/hyphen IDs
-  if (/[\/\\]|\.\.|^https?:|^data:/i.test(stickerId)) {
+  if (/[/\\]|\.\.|^https?:|^data:/i.test(stickerId)) {
     throw new Error(
       `Invalid sticker ID "${stickerId}": external URLs and filesystem paths are forbidden`,
     );

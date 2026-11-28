@@ -46,6 +46,13 @@ export class NotificationsGateway
       }
 
       const payload = this.jwtService.verify(token);
+      if (payload?.tokenType && payload.tokenType !== 'access') {
+        this.logger.warn(
+          `Rejected non-access token for notification socket: ${client.id}`,
+        );
+        client.disconnect();
+        return;
+      }
       const userId = payload.userId || payload._id || payload.id || payload.sub;
 
       if (!userId) {

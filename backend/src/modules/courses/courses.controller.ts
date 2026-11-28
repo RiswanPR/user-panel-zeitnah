@@ -27,7 +27,7 @@ import { OptionalJwtAuthGuard } from '../../common/guards/optional-jwt-auth.guar
 
 @Controller('courses')
 export class CoursesController {
-  constructor(private readonly coursesService: CoursesService) { }
+  constructor(private readonly coursesService: CoursesService) {}
 
   // =====================
   // GLOBAL SEARCH
@@ -183,6 +183,21 @@ export class CoursesController {
   // SECURE VIDEO PLAYBACK
   // =====================
 
+  private extractRequestApiBaseUrl(req: any): string | undefined {
+    const host =
+      (typeof req?.get === 'function' ? req.get('host') : undefined) ||
+      req?.headers?.host;
+    if (!host || typeof host !== 'string') {
+      return undefined;
+    }
+    const forwardedProto = req?.headers?.['x-forwarded-proto'];
+    const protocol =
+      typeof forwardedProto === 'string' && forwardedProto.trim()
+        ? forwardedProto.split(',')[0].trim()
+        : req?.protocol || 'https';
+    return `${protocol}://${host}/api`;
+  }
+
   @UseGuards(JwtAuthGuard)
   @Get('video/:classId')
   getSecureVideoPlayback(
@@ -192,7 +207,11 @@ export class CoursesController {
     @Req()
     req: any,
   ) {
-    return this.coursesService.getSecureVideoPlayback(classId, req.user.userId);
+    return this.coursesService.getSecureVideoPlayback(
+      classId,
+      req.user.userId,
+      this.extractRequestApiBaseUrl(req),
+    );
   }
 
   @UseGuards(OptionalJwtAuthGuard)
@@ -224,6 +243,7 @@ export class CoursesController {
       userId,
       childKey,
       playlistTicket,
+      this.extractRequestApiBaseUrl(req),
     );
   }
 

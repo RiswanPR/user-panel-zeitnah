@@ -444,7 +444,7 @@ export function evaluateProfileMilestones(user: any) {
     },
     {
       id: 'PROFILE_ABOUT_COMPLETED',
-      condition: Boolean(user.bio && user.bio.trim().length >= 10),
+      condition: Boolean(user.bio && user.bio.trim().length >= 20),
     },
     {
       id: 'PROFILE_EXPERIENCE_COMPLETED',
@@ -754,7 +754,9 @@ export function syncGamificationStats(user: any) {
   let totalWatchSeconds = 0;
 
   courses.forEach((course: any) => {
-    const status = String(course?.status || '').trim().toLowerCase();
+    const status = String(course?.status || '')
+      .trim()
+      .toLowerCase();
     if (
       course?.accessRevoked === true ||
       status === 'revoked' ||

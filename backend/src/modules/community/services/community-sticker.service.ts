@@ -107,7 +107,7 @@ export class CommunityStickerService {
     this.stickerCacheDir = path.join(os.tmpdir(), 'zeitnah-stickers');
     try {
       fs.mkdirSync(this.stickerCacheDir, { recursive: true });
-    } catch {}
+    } catch { }
   }
 
   /**
@@ -167,7 +167,7 @@ export class CommunityStickerService {
   isValidStickerId(id: string): boolean {
     if (!id || typeof id !== 'string') return false;
     // Strictly reject paths, traversal, URLs, and data URLs
-    if (/[\/\\]|\.\.|^https?:|^data:/i.test(id)) return false;
+    if (/[/\\]|\.\.|^https?:|^data:/i.test(id)) return false;
     return Boolean(this.getStickerById(id));
   }
 

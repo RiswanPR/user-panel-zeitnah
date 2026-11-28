@@ -8,7 +8,7 @@ import {
   ConnectedSocket,
 } from '@nestjs/websockets';
 import { Server, Socket } from 'socket.io';
-import { Logger, Optional } from '@nestjs/common';
+import { Logger, Optional, Inject, forwardRef } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { JwtService } from '@nestjs/jwt';
@@ -17,6 +17,7 @@ import {
   Conversation,
   ConversationDocument,
 } from './schemas/conversation.schema';
+import { MessagingService } from './messaging.service';
 
 @WebSocketGateway({
   cors: socketCorsConfig,
@@ -24,8 +25,7 @@ import {
   path: '/api/socket.io/',
 })
 export class MessagesGateway
-  implements OnGatewayConnection, OnGatewayDisconnect
-{
+  implements OnGatewayConnection, OnGatewayDisconnect {
   private readonly logger = new Logger(MessagesGateway.name);
 
   @WebSocketServer()
@@ -39,7 +39,10 @@ export class MessagesGateway
     @Optional()
     @InjectModel(Conversation.name)
     private readonly conversationModel?: Model<ConversationDocument>,
-  ) {}
+    @Optional()
+    @Inject(forwardRef(() => MessagingService))
+    private readonly messagingService?: MessagingService,
+  ) { }
 
   async handleConnection(client: Socket) {
     try {
@@ -57,6 +60,13 @@ export class MessagesGateway
       }
 
       const payload = this.jwtService.verify(token);
+      if (payload?.tokenType && payload.tokenType !== 'access') {
+        this.logger.warn(
+          `Rejected non-access token for messages socket: ${client.id}`,
+        );
+        client.disconnect();
+        return;
+      }
       const userId = payload.userId || payload._id || payload.id || payload.sub;
 
       if (!userId) {
@@ -128,45 +138,91 @@ export class MessagesGateway
   @SubscribeMessage('join_conversation')
   async handleJoinConversation(
     @ConnectedSocket() client: Socket,
-    @MessageBody() payload: { conversationId: string },
+    @MessageBody() payload: { conversationId: string } | undefined,
   ) {
     const userId = client.data?.userId ? String(client.data.userId) : '';
-    const conversationId = payload?.conversationId
-      ? String(payload.conversationId).trim()
-      : '';
-    if (!userId || !conversationId || !Types.ObjectId.isValid(conversationId)) {
+    if (!userId) {
+      client.emit?.('error', {
+        code: 'UNAUTHENTICATED',
+        message: 'Authentication required to join conversation',
+      });
       return;
     }
 
-    if (this.conversationModel) {
-      const candidateUserIds: any[] = Types.ObjectId.isValid(userId)
-        ? [new Types.ObjectId(userId), userId]
-        : [userId];
-      const isMember = await this.conversationModel.exists({
-        _id: new Types.ObjectId(conversationId),
-        $or: [
-          { participants: { $in: candidateUserIds } },
-          { 'members.userId': { $in: candidateUserIds } },
-        ],
+    const conversationId = payload?.conversationId
+      ? String(payload.conversationId).trim()
+      : '';
+    if (!conversationId || !Types.ObjectId.isValid(conversationId)) {
+      client.emit?.('error', {
+        code: 'INVALID_CONVERSATION_ID',
+        message:
+          'Invalid conversation ID format (must be a 24-character hexadecimal ID)',
       });
+      return;
+    }
+
+    try {
+      let isMember = false;
+      if (this.messagingService) {
+        isMember = await this.messagingService.isUserParticipant(
+          conversationId,
+          userId,
+        );
+      } else if (
+        this.conversationModel &&
+        typeof this.conversationModel.exists === 'function'
+      ) {
+        const candidateUserIds: any[] = Types.ObjectId.isValid(userId)
+          ? [new Types.ObjectId(userId), userId]
+          : [userId];
+        const exists = await this.conversationModel.exists({
+          _id: new Types.ObjectId(conversationId),
+          $or: [
+            { participants: { $in: candidateUserIds } },
+            { 'members.userId': { $in: candidateUserIds } },
+          ],
+        });
+        isMember = Boolean(exists);
+      } else {
+        client.emit?.('error', {
+          code: 'SERVICE_UNAVAILABLE',
+          message: 'Authorization service is unavailable',
+        });
+        return;
+      }
+
       if (!isMember) {
         this.logger.warn(
           `Rejected unauthorized join_conversation room=${conversationId} by user=${userId}`,
         );
+        client.emit?.('error', {
+          code: 'FORBIDDEN',
+          message: 'You are not a participant in this conversation',
+        });
         return;
       }
-    }
 
-    await client.join(`conversation_${conversationId}`);
+      await client.join(`conversation_${conversationId}`);
+      client.emit?.('joined_conversation', { conversationId });
+    } catch {
+      client.emit?.('error', {
+        code: 'INTERNAL_ERROR',
+        message: 'Failed to verify conversation membership',
+      });
+    }
   }
 
   @SubscribeMessage('leave_conversation')
   async handleLeaveConversation(
     @ConnectedSocket() client: Socket,
-    @MessageBody() payload: { conversationId: string },
+    @MessageBody() payload: { conversationId: string } | undefined,
   ) {
-    if (payload?.conversationId) {
-      await client.leave(`conversation_${payload.conversationId}`);
+    const conversationId = payload?.conversationId
+      ? String(payload.conversationId).trim()
+      : '';
+    if (conversationId) {
+      await client.leave(`conversation_${conversationId}`);
+      client.emit?.('left_conversation', { conversationId });
     }
   }
 
@@ -176,12 +232,20 @@ export class MessagesGateway
     @MessageBody()
     payload: { conversationId: string; isTyping: boolean; userName?: string },
   ) {
-    const userId = client.data?.userId;
-    if (!userId || !payload?.conversationId) return;
+    const userId = client.data?.userId ? String(client.data.userId) : '';
+    const conversationId = payload?.conversationId
+      ? String(payload.conversationId).trim()
+      : '';
+    if (!userId || !conversationId) return;
+
+    const roomName = `conversation_${conversationId}`;
+    if (!client.rooms?.has(roomName)) {
+      return;
+    }
 
     // Ephemeral broadcast to room members (excluding the sender)
-    client.to(`conversation_${payload.conversationId}`).emit('user_typing', {
-      conversationId: payload.conversationId,
+    client.to(roomName).emit('user_typing', {
+      conversationId,
       userId,
       userName: payload.userName || client.data?.user?.name || 'Someone',
       isTyping: Boolean(payload.isTyping),

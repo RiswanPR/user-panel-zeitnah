@@ -202,16 +202,6 @@ export class LeaderboardService {
       matchFilter['gamification.rank'] = query.rank.trim();
     }
 
-    const sortStage = {
-      $sort: {
-        'gamification.totalPoints': -1,
-        'gamification.level': -1,
-        'gamification.completedClasses': -1,
-        createdAt: 1,
-        _id: 1,
-      } as Record<string, 1 | -1>,
-    };
-
     const baseNormalization = {
       $addFields: {
         effectivePoints: { $ifNull: ['$gamification.totalPoints', 0] },
@@ -219,6 +209,16 @@ export class LeaderboardService {
         effectiveClasses: { $ifNull: ['$gamification.completedClasses', 0] },
         effectiveCreatedAt: { $ifNull: ['$createdAt', new Date(0)] },
       },
+    };
+
+    const sortStage = {
+      $sort: {
+        effectivePoints: -1,
+        effectiveLevel: -1,
+        effectiveClasses: -1,
+        effectiveCreatedAt: 1,
+        _id: 1,
+      } as Record<string, 1 | -1>,
     };
 
     const projectStage = {
@@ -243,25 +243,29 @@ export class LeaderboardService {
       },
     };
 
+    const effectiveLimit = Math.max(0, Math.min(limit, 20 - skip));
+
     const [rawLearners, totalLearners, rawPodium] = await Promise.all([
-      this.userModel.aggregate(
-        [
-          { $match: matchFilter },
-          sortStage,
-          { $skip: skip },
-          { $limit: limit },
-          baseNormalization,
-          projectStage,
-        ],
-        { allowDiskUse: true },
-      ),
+      effectiveLimit > 0
+        ? this.userModel.aggregate(
+            [
+              { $match: matchFilter },
+              baseNormalization,
+              sortStage,
+              { $skip: skip },
+              { $limit: effectiveLimit },
+              projectStage,
+            ],
+            { allowDiskUse: true },
+          )
+        : Promise.resolve([]),
       this.userModel.countDocuments(matchFilter),
       this.userModel.aggregate(
         [
           { $match: this.getEligibleStudentFilter() },
+          baseNormalization,
           sortStage,
           { $limit: 3 },
-          baseNormalization,
           projectStage,
         ],
         { allowDiskUse: true },
@@ -436,6 +440,84 @@ export class LeaderboardService {
     };
   }
 
+  private static readonly BLOCKED_ENROLLMENT_STATUSES = new Set([
+    'fee_blocked',
+    'denied_pending_fee',
+    'denied_fee',
+    'denied_overdue',
+    'blocked',
+    'revoked',
+    'expired',
+    'denied_expired',
+    'overdue',
+    'hold',
+    'suspended',
+  ]);
+
+  private findLastEnrollment(courses: any[], courseIdStr: string) {
+    if (!Array.isArray(courses)) return undefined;
+    for (let i = courses.length - 1; i >= 0; i -= 1) {
+      const entry = courses[i];
+      if (entry?.courseId && entry.courseId.toString() === courseIdStr) {
+        return entry;
+      }
+    }
+    return undefined;
+  }
+
+  private isEnrollmentAccessible(enrollment: any, user?: any): boolean {
+    if (!enrollment) return false;
+    const userAccessStatus = String(user?.accessStatus || '')
+      .trim()
+      .toLowerCase();
+    if (
+      user?.feeAccessDenied === true ||
+      user?.feeBlocked === true ||
+      LeaderboardService.BLOCKED_ENROLLMENT_STATUSES.has(userAccessStatus)
+    ) {
+      return false;
+    }
+    if (
+      enrollment.accessRevoked === true ||
+      enrollment.feeAccessDenied === true ||
+      enrollment.feeBlocked === true ||
+      enrollment.accessBlocked === true ||
+      enrollment.canAccess === false
+    ) {
+      return false;
+    }
+    const statusValues = [
+      enrollment.accessStatus,
+      enrollment.feeStatus,
+      enrollment.status,
+    ]
+      .map((val) =>
+        String(val || '')
+          .trim()
+          .toLowerCase(),
+      )
+      .filter(Boolean);
+    if (
+      statusValues.some((s) =>
+        LeaderboardService.BLOCKED_ENROLLMENT_STATUSES.has(s),
+      )
+    ) {
+      return false;
+    }
+    const rawEnd =
+      enrollment.enrollmentEndDate || enrollment.End_Date || enrollment.endDate;
+    if (rawEnd) {
+      const parsedEnd = new Date(rawEnd);
+      if (
+        !Number.isNaN(parsedEnd.getTime()) &&
+        parsedEnd.getTime() < Date.now()
+      ) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   /**
    * Retrieves enrolled courses for current student with their course XP, rank,
    * and completion metrics.
@@ -446,7 +528,17 @@ export class LeaderboardService {
       throw new NotFoundException('User not found');
     }
 
-    const enrolledCourses = Array.isArray(user.course) ? user.course : [];
+    const rawCourses = Array.isArray(user.course) ? user.course : [];
+    const dedupedEnrollments = new Map<string, any>();
+    for (const entry of rawCourses) {
+      const cid = entry?.courseId?.toString();
+      if (cid) {
+        dedupedEnrollments.set(cid, entry);
+      }
+    }
+    const enrolledCourses = Array.from(dedupedEnrollments.values()).filter(
+      (entry) => this.isEnrollmentAccessible(entry, user),
+    );
     if (enrolledCourses.length === 0) {
       return { courses: [] };
     }
@@ -462,8 +554,9 @@ export class LeaderboardService {
     const coursesData = await Promise.all(
       courses.map(async (course) => {
         const courseIdStr = course._id.toString();
-        const enrollment = enrolledCourses.find(
-          (c: any) => c.courseId?.toString() === courseIdStr,
+        const enrollment = this.findLastEnrollment(
+          enrolledCourses,
+          courseIdStr,
         );
 
         const { courseXp, completionPercent, completedClasses, totalClasses } =
@@ -476,16 +569,20 @@ export class LeaderboardService {
             'course.courseId': courseIdStr,
           })
           .select(
-            'name username avatar course createdAt gamification.level gamification.rank account_Status.isVerified',
+            'name username avatar course createdAt accessStatus feeAccessDenied feeBlocked gamification.level gamification.rank account_Status.isVerified',
           )
           .lean();
 
-        // Compute rankings for each student in this course
+        // Compute rankings for each student with active access in this course
         const rankedStudents = enrolledStudents
           .map((student: any) => {
-            const studentEnrollment = (student.course || []).find(
-              (c: any) => c.courseId?.toString() === courseIdStr,
+            const studentEnrollment = this.findLastEnrollment(
+              student.course || [],
+              courseIdStr,
             );
+            if (!this.isEnrollmentAccessible(studentEnrollment, student)) {
+              return null;
+            }
             const stats = this.computeCourseXp(studentEnrollment);
             return {
               userId: student._id.toString(),
@@ -495,6 +592,7 @@ export class LeaderboardService {
               createdAt: student.createdAt || new Date(0),
             };
           })
+          .filter((entry): entry is NonNullable<typeof entry> => entry !== null)
           .sort((a, b) => {
             if (b.courseXp !== a.courseXp) return b.courseXp - a.courseXp;
             if (b.completionPercent !== a.completionPercent)
@@ -521,7 +619,7 @@ export class LeaderboardService {
           courseName: course.name,
           coverImage,
           type: course.type,
-          learnerCount: enrolledStudents.length,
+          learnerCount: rankedStudents.length,
           currentStudent: {
             rank: myRank,
             courseXp,
@@ -557,11 +655,11 @@ export class LeaderboardService {
       throw new NotFoundException('User not found');
     }
 
-    const isEnrolled = (currentUser.course || []).some(
-      (c: any) => c.courseId?.toString() === courseId,
+    const currentUserEnrollment = this.findLastEnrollment(
+      currentUser.course || [],
+      courseId,
     );
-
-    if (!isEnrolled) {
+    if (!this.isEnrollmentAccessible(currentUserEnrollment, currentUser)) {
       throw new ForbiddenException(
         'You are not enrolled in this course and cannot view its leaderboard.',
       );
@@ -589,36 +687,44 @@ export class LeaderboardService {
     const enrolledStudents = await this.userModel
       .find(filter)
       .select(
-        'name username avatar course createdAt gamification.level gamification.rank gamification.activityDates account_Status.isVerified',
+        'name username avatar course createdAt accessStatus feeAccessDenied feeBlocked gamification.level gamification.rank gamification.activityDates account_Status.isVerified',
       )
       .limit(1000)
       .lean();
 
-    // Map and score each enrolled student for this course
-    const computedList = enrolledStudents.map((student: any) => {
-      const enrollment = (student.course || []).find(
-        (c: any) => c.courseId?.toString() === courseId,
-      );
-      const stats = this.computeCourseXp(enrollment);
-      const streak = calculateStreak(student.gamification?.activityDates || []);
+    // Map and score each enrolled student with active access for this course
+    const computedList = enrolledStudents
+      .map((student: any) => {
+        const enrollment = this.findLastEnrollment(
+          student.course || [],
+          courseId,
+        );
+        if (!this.isEnrollmentAccessible(enrollment, student)) {
+          return null;
+        }
+        const stats = this.computeCourseXp(enrollment);
+        const streak = calculateStreak(
+          student.gamification?.activityDates || [],
+        );
 
-      return {
-        id: student._id.toString(),
-        name: student.name || 'Anonymous Learner',
-        username: student.username || '',
-        avatar: student.avatar || '',
-        courseXp: stats.courseXp,
-        level: student.gamification?.level || 1,
-        rankTitle: student.gamification?.rank || 'Beginner',
-        completionPercent: stats.completionPercent,
-        completedClasses: stats.completedClasses,
-        totalClasses: stats.totalClasses,
-        streak,
-        isVerified: Boolean(student.account_Status?.isVerified),
-        createdAt: student.createdAt || new Date(0),
-        isYou: student._id.toString() === currentUserId,
-      };
-    });
+        return {
+          id: student._id.toString(),
+          name: student.name || 'Anonymous Learner',
+          username: student.username || '',
+          avatar: student.avatar || '',
+          courseXp: stats.courseXp,
+          level: student.gamification?.level || 1,
+          rankTitle: student.gamification?.rank || 'Beginner',
+          completionPercent: stats.completionPercent,
+          completedClasses: stats.completedClasses,
+          totalClasses: stats.totalClasses,
+          streak,
+          isVerified: Boolean(student.account_Status?.isVerified),
+          createdAt: student.createdAt || new Date(0),
+          isYou: student._id.toString() === currentUserId,
+        };
+      })
+      .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
 
     // Deterministic sort: courseXp DESC, completionPercent DESC, completedClasses DESC, createdAt ASC, id ASC
     computedList.sort((a, b) => {

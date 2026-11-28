@@ -119,6 +119,7 @@ export async function silentlySaveCapturedErrorToDb({
 
     await fetch(`${baseURL}/error-reports`, {
       method: 'POST',
+      credentials: 'include',
       headers: {
         'Content-Type': 'application/json',
         ...(token ? { Authorization: `Bearer ${token}` } : {}),

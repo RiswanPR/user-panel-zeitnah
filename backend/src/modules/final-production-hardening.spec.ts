@@ -434,8 +434,10 @@ describe('Final Production Hardening Verification Suite', () => {
       expect(content).toContain('payload.exp * 1000 - Date.now() < 60000');
       expect(content).toContain('getRefreshedToken()');
 
-      // Token expiration guard in flushLatestProgress
-      expect(content).toContain('payload.exp * 1000 < Date.now()');
+      // Token/cookie-aware guard in flushSnapshotWithKeepalive
+      expect(content).toContain('hasActiveKeepaliveAuth');
+      expect(content).toContain('flushSnapshotWithKeepalive');
+      expect(content).toContain('credentials: "include"');
 
       // Interceptor-aware API used for background visibility change and unmount
       expect(content).toContain('void persistProgress({ force: true })');

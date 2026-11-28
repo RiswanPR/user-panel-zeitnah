@@ -175,7 +175,7 @@ export class ProfessionalCatalogueService implements OnModuleInit {
     }
 
     // Single-flight deduplication: prevent concurrent refresh storms
-    if (this.refreshPromise) {
+    if (this.refreshPromise !== null) {
       return await this.refreshPromise;
     }
 
@@ -192,7 +192,7 @@ export class ProfessionalCatalogueService implements OnModuleInit {
 
         this.logger.log(
           `[CatalogueService] Loaded catalogue from DATABASE (version ${snapshot.version}): ` +
-            `${snapshot.departments.length} active departments, ${snapshot.summary.totalTitles} active titles.`,
+          `${snapshot.departments.length} active departments, ${snapshot.summary.totalTitles} active titles.`,
         );
         return snapshot;
       } catch (err: any) {

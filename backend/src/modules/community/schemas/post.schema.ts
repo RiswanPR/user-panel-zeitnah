@@ -43,10 +43,10 @@ export interface ReelEditorLayer {
   opacity?: number;
   // Text & Caption specific
   content?: string;
-  fontFamily?: 'Inter' | 'System Sans' | 'Serif' | 'Mono' | string;
+  fontFamily?: 'Inter' | 'System Sans' | 'Serif' | 'Mono' | (string & {});
   fontSize?: number;
-  fontWeight?: 'normal' | 'bold' | '800' | string;
-  textAlign?: 'left' | 'center' | 'right' | string;
+  fontWeight?: 'normal' | 'bold' | '800' | (string & {});
+  textAlign?: 'left' | 'center' | 'right' | (string & {});
   color?: string;
   backgroundColor?: string;
   backgroundOpacity?: number;
@@ -54,7 +54,7 @@ export interface ReelEditorLayer {
   // Sticker specific
   stickerId?: string;
   // Caption style preset
-  style?: 'CLASSIC' | 'BOLD' | 'MINIMAL' | 'HIGHLIGHT' | string;
+  style?: 'CLASSIC' | 'BOLD' | 'MINIMAL' | 'HIGHLIGHT' | (string & {});
 }
 
 export interface ReelEditorConfig {

@@ -58,10 +58,19 @@ describe('TroubleshootService', () => {
       source: 'web_player',
       pageUrl: 'https://zeitnahacademy.com/courses/c1/learn',
       consoleErrors: [
-        { type: 'error', message: 'DRM license rejected', timestamp: '10:00:00' },
+        {
+          type: 'error',
+          message: 'DRM license rejected',
+          timestamp: '10:00:00',
+        },
       ],
       networkErrors: [
-        { method: 'POST', url: '/api/vdo/otp', status: 500, message: 'Server error' },
+        {
+          method: 'POST',
+          url: '/api/vdo/otp',
+          status: 500,
+          message: 'Server error',
+        },
       ],
       unhandledErrors: [],
       browserInfo: {
@@ -71,7 +80,11 @@ describe('TroubleshootService', () => {
       },
     };
 
-    const result = await service.submitReport('507f1f77bcf86cd799439011', 'student@zeitnah.com', dto as any);
+    const result = await service.submitReport(
+      '507f1f77bcf86cd799439011',
+      'student@zeitnah.com',
+      dto as any,
+    );
 
     expect(result).toBeDefined();
     expect(mockErrorReportModel.create).toHaveBeenCalledTimes(1);
@@ -87,8 +100,12 @@ describe('TroubleshootService', () => {
     expect(emailPayload.subject).toContain('Video player DRM crash on Safari');
     expect(emailPayload.html).toContain('Video player DRM crash on Safari');
     expect(emailPayload.text).toBeDefined();
-    expect(emailPayload.text).toContain('[CRITICAL] Troubleshoot Incident Report');
-    expect(emailPayload.text).toContain('Title: Video player DRM crash on Safari');
+    expect(emailPayload.text).toContain(
+      '[CRITICAL] Troubleshoot Incident Report',
+    );
+    expect(emailPayload.text).toContain(
+      'Title: Video player DRM crash on Safari',
+    );
     expect(emailPayload.text).toContain('User: student@zeitnah.com');
   });
 
@@ -100,7 +117,11 @@ describe('TroubleshootService', () => {
       severity: 'low' as const,
     };
 
-    await service.submitReport('507f1f77bcf86cd799439011', 'student@zeitnah.com', dto as any);
+    await service.submitReport(
+      '507f1f77bcf86cd799439011',
+      'student@zeitnah.com',
+      dto,
+    );
     await new Promise((resolve) => setTimeout(resolve, 50));
 
     expect(mockEmailService.sendEmail).not.toHaveBeenCalled();

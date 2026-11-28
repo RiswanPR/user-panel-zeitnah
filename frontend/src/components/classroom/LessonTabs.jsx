@@ -177,6 +177,7 @@ export default function LessonTabs({
         const migratedList = [migratedNote];
         setNotesList(migratedList);
         localStorage.setItem(`zeitnah_notes_v2_${userId}_${classId}`, JSON.stringify(migratedList));
+        localStorage.removeItem(`zeitnah_notes_${classId}`);
       } else {
         setNotesList([]);
       }

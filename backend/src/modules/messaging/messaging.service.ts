@@ -4,6 +4,8 @@ import {
   ForbiddenException,
   BadRequestException,
   Optional,
+  Inject,
+  forwardRef,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
@@ -66,6 +68,7 @@ export class MessagingService {
     @InjectModel(NetworkConnection.name)
     private readonly connectionModel: Model<NetworkConnectionDocument>,
     private readonly moderationService: ModerationService,
+    @Inject(forwardRef(() => MessagesGateway))
     private readonly messagesGateway: MessagesGateway,
     @Optional()
     @InjectModel(SavedMessage.name)
