@@ -1,8 +1,15 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { ValidationPipe, UnauthorizedException } from '@nestjs/common';
+import {
+  ValidationPipe,
+  UnauthorizedException,
+  ForbiddenException,
+} from '@nestjs/common';
+import request from 'supertest';
 import { CoursesController } from './courses.controller';
 import { CoursesService } from './courses.service';
 import { UpdateClassProgressDto } from './dto/update-class-progress.dto';
+import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { GlobalExceptionFilter } from '../../common/filters/global-exception.filter';
 
 describe('CoursesController', () => {
   let controller: CoursesController;
@@ -116,6 +123,75 @@ describe('CoursesController', () => {
           { type: 'body', metatype: UpdateClassProgressDto },
         ),
       ).rejects.toThrow();
+
+      await expect(
+        validationPipe.transform(
+          { totalPlayedSeconds: 60000000 },
+          { type: 'body', metatype: UpdateClassProgressDto },
+        ),
+      ).rejects.toThrow();
+    });
+  });
+
+  describe('HTTP 403 structured hold metadata through GlobalExceptionFilter', () => {
+    it('GET /api/courses/class/:id preserves feeBlocked, accessReason, isExpired, and courseId on 403 responses', async () => {
+      const moduleRef = await Test.createTestingModule({
+        controllers: [CoursesController],
+        providers: [
+          {
+            provide: CoursesService,
+            useValue: mockCoursesService,
+          },
+        ],
+      })
+        .overrideGuard(JwtAuthGuard)
+        .useValue({
+          canActivate: (ctx: any) => {
+            const req = ctx.switchToHttp().getRequest();
+            req.user = { userId: 'student-1', deviceId: 'dev-1' };
+            return true;
+          },
+        })
+        .compile();
+
+      const app = moduleRef.createNestApplication();
+      app.setGlobalPrefix('api');
+      app.useGlobalFilters(new GlobalExceptionFilter());
+      await app.init();
+
+      mockCoursesService.getClassView.mockRejectedValue(
+        new ForbiddenException({
+          statusCode: 403,
+          message: 'Installment #2 overdue',
+          code: 'COURSE_FEE_BLOCKED',
+          feeBlocked: true,
+          accessReason: 'Installment #2 overdue',
+          accessStatus: 'denied_fee',
+          feeDeadline: '2026-12-10T00:00:00.000Z',
+          enrollmentEndDate: '2027-01-15T00:00:00.000Z',
+          isExpired: false,
+          courseId: '6aaac7d919bf358f46d4d800',
+        }),
+      );
+
+      const res = await request(app.getHttpServer())
+        .get('/api/courses/class/6aaac7d919bf358f46d4d8c7')
+        .expect(403);
+
+      expect(res.body).toMatchObject({
+        success: false,
+        code: 'COURSE_FEE_BLOCKED',
+        message: 'Installment #2 overdue',
+        feeBlocked: true,
+        accessReason: 'Installment #2 overdue',
+        accessStatus: 'denied_fee',
+        feeDeadline: '2026-12-10T00:00:00.000Z',
+        enrollmentEndDate: '2027-01-15T00:00:00.000Z',
+        isExpired: false,
+        courseId: '6aaac7d919bf358f46d4d800',
+      });
+
+      await app.close();
     });
   });
 });

@@ -1,7 +1,7 @@
 import axios, { AxiosError, InternalAxiosRequestConfig } from "axios";
 import { captureNetworkError } from "../utils/errorCapture";
 import { logClientError } from "../utils/errorLogger";
-import storage from "./storage";
+import storage, { getApiBaseUrl } from "./storage";
 
 declare global {
   interface ImportMetaEnv {
@@ -27,16 +27,6 @@ const generateUUID = () => {
   });
 };
 
-const getApiBaseUrl = () => {
-  if (typeof import.meta !== "undefined" && import.meta.env?.VITE_API_BASE_URL) {
-    return import.meta.env.VITE_API_BASE_URL;
-  }
-  if (typeof window !== "undefined" && (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1")) {
-    return "http://localhost:3000/api";
-  }
-  return "https://zeitnahacademy.com/api";
-};
-
 const api = axios.create({
   baseURL: getApiBaseUrl(),
   headers: {
@@ -45,6 +35,8 @@ const api = axios.create({
   withCredentials: true,
   timeout: 15000, // Reduced from 30s to 15s to fail faster and retry
 });
+
+export { getApiBaseUrl };
 
 /* ── Types ── */
 export type AuditLogFilters = {
@@ -63,8 +55,16 @@ export const getAuditLogs = (filters: AuditLogFilters = {}) =>
 /* ── Request Deduplication ── */
 const pendingRequests = new Map<string, AbortController>();
 
+const stableSerialize = (val: any): string => {
+  if (val === null || val === undefined) return "";
+  if (typeof val !== "object") return JSON.stringify(val);
+  if (Array.isArray(val)) return `[${val.map(stableSerialize).join(",")}]`;
+  const keys = Object.keys(val).sort();
+  return `{${keys.map((k) => `${JSON.stringify(k)}:${stableSerialize(val[k])}`).join(",")}}`;
+};
+
 const getRequestKey = (config: InternalAxiosRequestConfig) => {
-  return `${config.method}:${config.url}:${JSON.stringify(config.data || {})}`;
+  return `${config.method}:${config.url}:${stableSerialize(config.params || {})}:${stableSerialize(config.data || {})}`;
 };
 
 /* ── Request Interceptor ── */
@@ -129,9 +129,11 @@ api.interceptors.request.use(async (config) => {
   (config as any)._correlationId = correlationId;
 
   // Deduplication logic (prevent accidental rapid double-clicking on mutations)
-  // Exclude streaming, heartbeat, progress tracking, auth, and error capture
+  // Exclude streaming, heartbeat, progress tracking, auth, troubleshoot, and FormData uploads
+  const isFormData = typeof FormData !== "undefined" && config.data instanceof FormData;
   const isExcludedFromDeduplication =
     config.method === "get" ||
+    isFormData ||
     config.url?.includes("/courses/heartbeat") ||
     config.url?.includes("/courses/start-stream") ||
     config.url?.includes("/courses/stop-stream") ||
@@ -207,8 +209,16 @@ export const getRefreshedToken = async (): Promise<string | null> => {
       }
 
       return newAccessToken || null;
-    } catch (refreshError) {
-      forceLogout();
+    } catch (refreshError: any) {
+      const status = refreshError?.response?.status;
+      const isTransientFailure =
+        !refreshError?.response ||
+        status >= 500 ||
+        Boolean(refreshError?.isOffline) ||
+        Boolean(refreshError?.isTimeout);
+      if (!isTransientFailure) {
+        forceLogout();
+      }
       throw refreshError;
     } finally {
       refreshPromise = null;
@@ -265,6 +275,26 @@ const getFriendlyErrorMessage = (error: AxiosError, isOffline: boolean): string 
   return "Something went wrong. Please try again.";
 };
 
+function attachErrorMetadata(error: any, config: any, isOffline: boolean) {
+  const friendlyMessage =
+    error?.friendlyMessage || getFriendlyErrorMessage(error as AxiosError, isOffline);
+  const errObj: any =
+    error instanceof Error ? error : new Error(error?.message || friendlyMessage);
+
+  const requestDuration = config?._startTime ? Date.now() - config._startTime : undefined;
+  const isTimeout =
+    errObj.code === "ECONNABORTED" || Boolean(errObj.message?.includes("timeout"));
+
+  errObj.friendlyMessage = friendlyMessage;
+  errObj.correlationId = errObj.correlationId || config?._correlationId;
+  errObj.isOffline = isOffline;
+  errObj.isTimeout = isTimeout;
+  errObj.requestDuration = requestDuration;
+  if (!errObj.response && error?.response) errObj.response = error.response;
+  if (!errObj.code && error?.code) errObj.code = error.code;
+  return errObj;
+}
+
 api.interceptors.response.use(
   (response) => {
     // Clear deduplication
@@ -291,9 +321,27 @@ api.interceptors.response.use(
       pendingRequests.delete(config._requestKey);
     }
 
-    // Don't retry if request was cancelled (duplicate)
-    if (error.code === "ERR_CANCELED" || error.message === "Duplicate request cancelled") {
-      return Promise.reject({ friendlyMessage: getFriendlyErrorMessage(error, false), isCancelled: true });
+    // Don't retry if request was cancelled (duplicate / component unmount)
+    // Preserve Error prototype and CanceledError name so callers (e.g. useApi, React Query) handle aborts accurately
+    if (
+      error.code === "ERR_CANCELED" ||
+      error.name === "CanceledError" ||
+      error.name === "AbortError" ||
+      error.message === "Duplicate request cancelled"
+    ) {
+      const cancelledError: any =
+        error instanceof Error
+          ? error
+          : new Error(error?.message || "Request cancelled");
+      if (!cancelledError.name || cancelledError.name === "Error") {
+        cancelledError.name = "CanceledError";
+      }
+      if (!cancelledError.code) {
+        cancelledError.code = "ERR_CANCELED";
+      }
+      cancelledError.friendlyMessage = getFriendlyErrorMessage(error, false);
+      cancelledError.isCancelled = true;
+      return Promise.reject(cancelledError);
     }
 
     const isNetworkOr5xx = !error.response || (error.response?.status >= 500);
@@ -340,14 +388,14 @@ api.interceptors.response.use(
     if (error.response?.status === 401 && config && !config._isRefreshRequest && !isAuthRoute) {
       if (config._retried401) {
         console.warn(`[API] 401 persisted after token refresh for ${config.url}. Rejecting without further retries.`);
-        return Promise.reject(error);
+        return Promise.reject(attachErrorMetadata(error, config, isOffline));
       }
       config._retried401 = true;
 
       try {
         const freshToken = await getRefreshedToken();
         if (!freshToken) {
-          return Promise.reject(error);
+          return Promise.reject(attachErrorMetadata(error, config, isOffline));
         }
 
         if (config.headers?.set) {
@@ -358,7 +406,7 @@ api.interceptors.response.use(
 
         return api(config);
       } catch (refreshError) {
-        return Promise.reject(refreshError);
+        return Promise.reject(attachErrorMetadata(refreshError, config, !navigator.onLine));
       }
     }
 
@@ -375,11 +423,6 @@ api.interceptors.response.use(
           'Network error',
       });
     }
-
-    // Determine friendly message
-    const friendlyMessage = getFriendlyErrorMessage(error, isOffline);
-    const requestDuration = config?._startTime ? Date.now() - config._startTime : undefined;
-    const isTimeout = error.code === "ECONNABORTED" || error.message?.includes("timeout");
 
     // Only log genuine server/network errors to the backend telemetry
     // Do NOT log expected unauthenticated session checks (/auth/me) or normal token expirations
@@ -411,15 +454,8 @@ api.interceptors.response.use(
       });
     }
 
-    // Reject with a structured object that UI components can easily read
-    return Promise.reject({
-      ...error,
-      friendlyMessage,
-      correlationId: config?._correlationId,
-      isOffline,
-      isTimeout,
-      requestDuration,
-    });
+    // Preserve Error prototype/message while attaching structured UI metadata
+    return Promise.reject(attachErrorMetadata(error, config, isOffline));
   },
 );
 

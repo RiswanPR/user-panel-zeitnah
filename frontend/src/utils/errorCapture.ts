@@ -11,7 +11,7 @@
  */
 
 import { collectDiagnostics } from './diagnostics';
-import { storage } from '../services/storage';
+import { storage, getApiBaseUrl } from '../services/storage';
 import { isChunkLoadError } from './lazyWithRetry';
 
 const MAX_BUFFER_SIZE = 50;
@@ -96,7 +96,7 @@ export async function silentlySaveCapturedErrorToDb({
     isReportingActive = true;
     const diagnostics = await collectDiagnostics();
     const token = await storage.getAccessToken();
-    const baseURL = import.meta.env.VITE_API_BASE_URL || 'https://zeitnahacademy.com/api';
+    const baseURL = getApiBaseUrl();
 
     const payload = {
       ...diagnostics,
@@ -388,25 +388,21 @@ export function classifyNetworkError({
     return 'RECOVERABLE_AUTH';
   }
 
-  // 4. User action errors: validation, duplicate entry, client input
-  if (status === 400 || status === 409 || status === 422) {
+  // 4. User action & access control errors: validation, permissions, missing resources
+  if (status === 400 || status === 403 || status === 404 || status === 409 || status === 422) {
     return 'USER_ACTION_ERROR';
   }
 
-  // 5. Expected 404s (e.g., username availability checks)
-  if (status === 404 && (cleanUrl.includes('/availability') || cleanUrl.includes('/check-username'))) {
-    return 'USER_ACTION_ERROR';
-  }
-
-  // 6. WebSocket transient connection/upgrade probe noise
+  // 5. WebSocket transient connection/upgrade probe noise
   if (cleanUrl.includes('/socket.io/') || msg.includes('websocket') || msg.includes('Socket.IO')) {
     return 'WEBSOCKET_TRANSIENT';
   }
 
-  // 7. Network transients: timeout, aborts, offline
+  // 6. Network transients: rate limiting (429), timeout, aborts, offline
   if (
     status === 0 ||
     status === 408 ||
+    status === 429 ||
     status === 504 ||
     msg.includes('timeout') ||
     msg.includes('Network Error') ||

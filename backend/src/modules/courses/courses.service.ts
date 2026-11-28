@@ -432,7 +432,11 @@ export class CoursesService {
       };
     }
 
-    if (enrollment.isActive === false || enrollment.accessRevoked === true) {
+    if (
+      enrollment.isActive === false ||
+      enrollment.accessRevoked === true ||
+      enrollment.accessBlocked === true
+    ) {
       return {
         hasAccess: false,
         feeBlocked: false,
@@ -448,14 +452,15 @@ export class CoursesService {
       (enrollmentStatus &&
         this.blockedEnrollmentStatuses.has(enrollmentStatus)) ||
       (enrollmentAccessStatus &&
-        this.blockedEnrollmentStatuses.has(enrollmentAccessStatus))
+        this.blockedEnrollmentStatuses.has(enrollmentAccessStatus)) ||
+      (ledgerStatus && this.blockedEnrollmentStatuses.has(ledgerStatus))
     ) {
       return {
         hasAccess: false,
         feeBlocked: false,
         accessReason:
           customReason ||
-          `Enrollment status is ${enrollmentStatus || enrollmentAccessStatus}`,
+          `Enrollment status is ${enrollmentStatus || enrollmentAccessStatus || ledgerStatus}`,
         accessStatus: resolvedStatus,
         feeDeadline,
         enrollmentEndDate,
@@ -495,7 +500,13 @@ export class CoursesService {
       const userIdStr = user._id.toString();
       const filters: any[] = [{ studentId: user._id }, { userId: user._id }];
       if (Types.ObjectId.isValid(userIdStr)) {
-        filters.push({ studentId: userIdStr }, { userId: userIdStr });
+        const userObjectId = new Types.ObjectId(userIdStr);
+        filters.push(
+          { studentId: userIdStr },
+          { userId: userIdStr },
+          { studentId: userObjectId },
+          { userId: userObjectId },
+        );
       }
       const docs = await db
         .collection('student_fee_ledgers')
@@ -599,20 +610,43 @@ export class CoursesService {
     );
   }
 
+  private sortChaptersByOrder(chapters: any[] = []): any[] {
+    return [...chapters].sort(
+      (a: any, b: any) => (a?.order || 0) - (b?.order || 0),
+    );
+  }
+
   private isFreePreviewClass(course: any, classId: string): boolean {
     if (!this.isRecordingCourse(course) || !classId) {
       return false;
     }
-    const firstTwoChapters = (course?.chapters || []).slice(0, 2);
+    const firstTwoChapters = this.sortChaptersByOrder(
+      course?.chapters || [],
+    ).slice(0, 2);
     return firstTwoChapters.some((ch: any) =>
       ch?.classes?.some((cls: any) => cls?._id?.toString() === classId),
     );
+  }
+
+  private verifyActiveDeviceSession(user: any, deviceId: string) {
+    if (!Array.isArray(user?.devices)) return;
+    const deviceSession = user.devices.find(
+      (d: any) => d?.deviceId === deviceId,
+    );
+    if (
+      !deviceSession ||
+      !deviceSession.refreshTokenExpiry ||
+      new Date() > new Date(deviceSession.refreshTokenExpiry)
+    ) {
+      throw new UnauthorizedException('Device session expired');
+    }
   }
 
   private async verifyClassStreamAccess(
     userId: string,
     classId: string,
     existingUser?: UserDocument | null,
+    deviceId?: string,
   ): Promise<{ course: any; user: any; enrollment: any; purchased: boolean }> {
     if (!userId) {
       throw new UnauthorizedException('User authentication required');
@@ -632,8 +666,15 @@ export class CoursesService {
     if (!user) {
       throw new UnauthorizedException('User not found');
     }
-    if (user.account_Status?.isBlocked || user.account_Status?.isDeleted) {
+    if (
+      user.account_Status?.isBlocked ||
+      user.account_Status?.isDeleted ||
+      user.account_Status?.isActive === false
+    ) {
       throw new ForbiddenException('Account restricted');
+    }
+    if (deviceId) {
+      this.verifyActiveDeviceSession(user, deviceId);
     }
 
     const courseIdStr = course._id.toString();
@@ -1015,9 +1056,15 @@ export class CoursesService {
       }
     }
 
-    // TYPE FILTER
+    // TYPE FILTER (case-insensitive)
     if (query.type) {
-      filter.type = query.type;
+      const cleanType = escapeRegex(query.type.trim());
+      if (cleanType) {
+        filter.type = {
+          $regex: `^${cleanType}$`,
+          $options: 'i',
+        };
+      }
     }
 
     const courses = await this.courseModel.find(filter).sort({
@@ -1266,17 +1313,16 @@ export class CoursesService {
     );
 
     syncGamificationStats(user);
-    await this.userModel.updateOne(
-      { _id: user._id },
-      {
-        $set: {
-          course: user.course,
-          gamification: user.gamification,
-        },
-      },
-    );
 
-    const completedCourses = user.gamification.completedCourses;
+    const activeCourseIdSet = new Set(
+      activeCourseIds.map((id: any) => id.toString()),
+    );
+    const completedCourses = courseProgress.filter(
+      (c: any) =>
+        activeCourseIdSet.has(c._id.toString()) &&
+        c.learningProgress?.totalClasses > 0 &&
+        c.learningProgress?.completedClasses >= c.learningProgress?.totalClasses,
+    ).length;
     const totalCourses = activeCourseIds.length;
 
     return {
@@ -1309,14 +1355,6 @@ export class CoursesService {
     }
 
     syncGamificationStats(user);
-    await this.userModel.updateOne(
-      { _id: user._id },
-      {
-        $set: {
-          gamification: user.gamification,
-        },
-      },
-    );
 
     return {
       gamification: user.gamification,
@@ -1360,14 +1398,14 @@ export class CoursesService {
         ? this.summariseLearningProgress(course, enrollment)
         : null;
 
-    const isRecording =
-      String(course.type || '')
-        .trim()
-        .toLowerCase() === 'recording';
+    const isRecording = this.isRecordingCourse(course);
+    const sortedCourseChapters = this.sortChaptersByOrder(
+      courseObj.chapters || [],
+    );
 
     // LOCK CLASSES
     if (!purchased) {
-      courseObj.chapters = courseObj.chapters.map(
+      courseObj.chapters = sortedCourseChapters.map(
         (chapter: any, chapterIndex: number) => {
           const isUnlocked = isRecording && chapterIndex < 2;
 
@@ -1376,9 +1414,9 @@ export class CoursesService {
 
             locked: !isUnlocked,
 
-            classes: chapter.classes.map((cls: any) => {
+            classes: (chapter.classes || []).map((cls: any) => {
               if (isUnlocked) {
-                const classId = cls._id.toString();
+                const classId = cls?._id?.toString() || '';
                 const progress = this.getNormalisedClassProgress(
                   enrollment,
                   classId,
@@ -1400,7 +1438,7 @@ export class CoursesService {
                 };
               } else {
                 return {
-                  _id: cls._id,
+                  _id: cls?._id,
 
                   title: cls.title,
 
@@ -1416,13 +1454,13 @@ export class CoursesService {
         },
       );
     } else {
-      courseObj.chapters = courseObj.chapters.map((chapter: any) => ({
+      courseObj.chapters = sortedCourseChapters.map((chapter: any) => ({
         ...chapter,
 
         locked: false,
 
-        classes: chapter.classes.map((cls: any) => {
-          const classId = cls._id.toString();
+        classes: (chapter.classes || []).map((cls: any) => {
+          const classId = cls?._id?.toString() || '';
           const progress = this.getNormalisedClassProgress(
             enrollment,
             classId,
@@ -1488,12 +1526,10 @@ export class CoursesService {
         ? this.summariseLearningProgress(course, enrollment)
         : null;
 
-    const isRecording =
-      String(course.type || '')
-        .trim()
-        .toLowerCase() === 'recording';
+    const isRecording = this.isRecordingCourse(course);
+    const sortedChapters = this.sortChaptersByOrder(course.chapters || []);
 
-    const chapters = course.chapters.map(
+    const chapters = sortedChapters.map(
       (chapter: any, chapterIndex: number) => {
         const rawChapter =
           typeof chapter.toObject === 'function'
@@ -1503,7 +1539,7 @@ export class CoursesService {
         const normalisedClasses = chapterClasses.map((cls: any) =>
           this.getNormalisedClassProgress(
             enrollment,
-            cls._id.toString(),
+            cls?._id?.toString() || '',
             this.parseDurationToSeconds(cls.duration),
           ),
         );
@@ -1655,11 +1691,10 @@ export class CoursesService {
       access,
     );
 
-    const isRecording =
-      String(course.type || '')
-        .trim()
-        .toLowerCase() === 'recording';
-    const firstTwoChapters = (course.chapters || []).slice(0, 2);
+    const isRecording = this.isRecordingCourse(course);
+    const firstTwoChapters = this.sortChaptersByOrder(
+      course.chapters || [],
+    ).slice(0, 2);
     const isFreePreviewChapter = firstTwoChapters.some(
       (c: any) =>
         c.uniqueCode === chapterCode ||
@@ -1670,8 +1705,8 @@ export class CoursesService {
 
     // LOCK LOGIC
     const classes = await Promise.all(
-      chapter.classes.map(async (cls: any) => {
-        const classId = cls._id.toString();
+      (chapter.classes || []).map(async (cls: any) => {
+        const classId = cls?._id?.toString() || '';
         const progress = this.getNormalisedClassProgress(
           enrollment,
           classId,
@@ -1804,15 +1839,7 @@ export class CoursesService {
       access,
     );
 
-    const isRecording =
-      String(course.type || '')
-        .trim()
-        .toLowerCase() === 'recording';
-    const firstTwoChapters = (course.chapters || []).slice(0, 2);
-    const isFreePreviewClass = firstTwoChapters.some((ch: any) =>
-      ch.classes?.some((cls: any) => cls._id?.toString() === classId),
-    );
-    const isUnlocked = purchased || (isRecording && isFreePreviewClass);
+    const isUnlocked = purchased || this.isFreePreviewClass(course, classId);
 
     // BLOCK ACCESS - Return structured 403 Forbidden for unenrolled / fee-blocked users
     if (!isUnlocked) {
@@ -1987,15 +2014,8 @@ export class CoursesService {
     const ledgerMap = await this.getStudentFeeLedgerMap(user);
     const enrollment = this.findUserEnrollment(user, courseIdStr);
 
-    const isRecording =
-      String(course.type || '')
-        .trim()
-        .toLowerCase() === 'recording';
-    const firstTwoChapters = (course.chapters || []).slice(0, 2);
-    const isFreePreviewClass = firstTwoChapters.some((ch: any) =>
-      ch.classes?.some((cls: any) => cls._id?.toString() === classId),
-    );
-    const isFreePreview = !enrollment && isRecording && isFreePreviewClass;
+    const isFreePreview =
+      !enrollment && this.isFreePreviewClass(course, classId);
 
     if (!enrollment) {
       throw new ForbiddenException(
@@ -2019,16 +2039,16 @@ export class CoursesService {
       );
     }
 
-    const chapter = course.chapters.find((chapter: any) =>
-      chapter.classes.some((cls: any) => cls._id?.toString() === classId),
+    const chapter = (course.chapters || []).find((chapter: any) =>
+      chapter?.classes?.some((cls: any) => cls?._id?.toString() === classId),
     );
 
     if (!chapter) {
       throw new NotFoundException('Chapter not found');
     }
 
-    const cls = chapter.classes.find(
-      (entry: any) => entry._id.toString() === classId,
+    const cls = (chapter.classes || []).find(
+      (entry: any) => entry?._id?.toString() === classId,
     );
 
     if (!cls) {
@@ -2162,8 +2182,32 @@ export class CoursesService {
           : payloadDurationSeconds,
       );
 
+    const existingWatchedSeconds = this.normaliseSeconds(
+      existing?.watchedSeconds,
+    );
+    const maxPermittedPlayedDelta =
+      activeReferenceDuration > 0
+        ? Math.min(
+            MAX_CLASS_DURATION_SECONDS,
+            Math.max(activeReferenceDuration * 2, maxPermittedPosition * 2, 300),
+          )
+        : MAX_CLASS_DURATION_SECONDS;
+    const maxPermittedPlayedTotal = Math.min(
+      MAX_CLASS_DURATION_SECONDS * 2,
+      existingWatchedSeconds + maxPermittedPlayedDelta,
+    );
+
+    if (
+      payload.totalPlayedSeconds !== undefined &&
+      payload.totalPlayedSeconds > maxPermittedPlayedTotal
+    ) {
+      throw new BadRequestException(
+        'Played duration exceeds permitted maximum',
+      );
+    }
+
     const watchedSeconds = Math.max(
-      this.normaliseSeconds(existing?.watchedSeconds),
+      existingWatchedSeconds,
       this.normaliseSeconds(payload.totalPlayedSeconds),
     );
 
@@ -2189,9 +2233,7 @@ export class CoursesService {
     if (payload.completed === true && !existing?.completed) {
       if (durationSeconds > 0) {
         const hasSufficientCoverage =
-          calculatedPercent >= 90 ||
-          coveredSeconds >= durationSeconds * 0.8 ||
-          watchedSeconds >= durationSeconds * 0.8;
+          calculatedPercent >= 90 || coveredSeconds >= durationSeconds * 0.8;
         if (!hasSufficientCoverage) {
           throw new BadRequestException(
             'Completion state is inconsistent with watched progress',
@@ -2449,7 +2491,7 @@ export class CoursesService {
       throw new BadRequestException('Device ID missing');
     }
 
-    await this.verifyClassStreamAccess(userId, classId);
+    await this.verifyClassStreamAccess(userId, classId, undefined, deviceId);
 
     // Clean up expired sessions first (if TTL hasn't kicked in yet)
     await this.activeStreamModel.updateMany(
@@ -2492,18 +2534,38 @@ export class CoursesService {
       };
     }
 
-    // Create new stream
-    await this.activeStreamModel.create({
-      userId,
-      classId,
-      deviceId,
-      browserFingerprint,
-      ipAddress,
-      userAgent,
-      status: 'ACTIVE',
-      heartbeatAt: new Date(),
-      expiresAt,
-    });
+    // Create new stream (guard against concurrent startStream race via unique partial index)
+    try {
+      await this.activeStreamModel.create({
+        userId,
+        classId,
+        deviceId,
+        browserFingerprint,
+        ipAddress,
+        userAgent,
+        status: 'ACTIVE',
+        heartbeatAt: new Date(),
+        expiresAt,
+      });
+    } catch (err: any) {
+      if (err?.code === 11000) {
+        const concurrent = await this.activeStreamModel.findOne({
+          userId,
+          status: 'ACTIVE',
+        });
+        if (concurrent && concurrent.deviceId !== deviceId) {
+          throw new ForbiddenException(
+            'Another device is currently watching a class. Please close the stream on the other device or wait 90 seconds for it to expire.',
+          );
+        }
+        await this.activeStreamModel.findOneAndUpdate(
+          { userId, deviceId, status: 'ACTIVE' },
+          { classId, heartbeatAt: new Date(), expiresAt },
+        );
+      } else {
+        throw err;
+      }
+    }
 
     return {
       success: true,
@@ -2591,7 +2653,7 @@ export class CoursesService {
     }
 
     if (classId) {
-      await this.verifyClassStreamAccess(userId, classId);
+      await this.verifyClassStreamAccess(userId, classId, undefined, deviceId);
     }
 
     const expiresAt = new Date(Date.now() + 90000); // 90 seconds
@@ -2604,6 +2666,7 @@ export class CoursesService {
         status: 'ACTIVE',
       },
       {
+        ...(classId ? { classId } : {}),
         heartbeatAt: new Date(),
         expiresAt,
       },
@@ -2611,6 +2674,14 @@ export class CoursesService {
     );
 
     if (updated) {
+      if (!classId && updated.classId) {
+        await this.verifyClassStreamAccess(
+          userId,
+          updated.classId,
+          undefined,
+          deviceId,
+        );
+      }
       return { success: true };
     }
 
@@ -2629,42 +2700,20 @@ export class CoursesService {
       );
     }
 
-    // 3. No other device is streaming! The stream either expired or was ended prematurely
-    // (e.g. temporary Wi-Fi drop, laptop sleep / background tab pause, or navigation cleanup race condition).
-    // Auto-recover/re-activate the stream for this legitimate user & device!
-    const recovered = await this.activeStreamModel.findOneAndUpdate(
-      {
-        userId,
-        deviceId,
-      },
-      {
-        status: 'ACTIVE',
-        heartbeatAt: new Date(),
-        expiresAt,
-      },
-      { returnDocument: 'after' },
-    );
-
-    if (recovered) {
-      console.log(
-        `[Heartbeat] Auto-recovered expired stream for user=${userId.slice(-6)}, device=${deviceId.slice(0, 8)}...`,
-      );
-      return { success: true, recovered: true };
-    }
-
-    // 4. Stream record was completely missing from DB (e.g. purged by MongoDB TTL after inactivity/sleep/navigation)
-    // Perform rigorous authorization checks before controlled recreation to prevent concurrent-device security bypass:
-
-    // A) Verify user exists and is not restricted
+    // 3 & 4. Stream either expired/ended prematurely or was purged by MongoDB TTL.
+    // Perform full user, device, and enrollment/ledger authorization before reactivating or recreating.
     const user = await this.userModel.findById(userId);
     if (!user) {
       throw new UnauthorizedException('User not found');
     }
-    if (user.account_Status?.isBlocked || user.account_Status?.isDeleted) {
+    if (
+      user.account_Status?.isBlocked ||
+      user.account_Status?.isDeleted ||
+      user.account_Status?.isActive === false
+    ) {
       throw new UnauthorizedException('Account restricted');
     }
 
-    // B) Verify device is registered with a valid active session
     const deviceSession = user.devices?.find((d) => d.deviceId === deviceId);
     if (
       !deviceSession ||
@@ -2677,11 +2726,25 @@ export class CoursesService {
       throw new UnauthorizedException('Device session expired');
     }
 
-    // C) Determine classId and verify user has active enrollment/preview access for THAT class's course
-    let targetClassId = classId;
+    const existingStream = await this.activeStreamModel.findOne({
+      userId,
+      deviceId,
+    });
+
+    let targetClassId = classId || existingStream?.classId;
     if (!targetClassId) {
+      const ledgerMap = await this.getStudentFeeLedgerMap(user);
       for (const c of user.course || []) {
-        if (!this.hasActiveEnrollmentAccess(c)) continue;
+        const courseKey = c?.courseId ? String(c.courseId) : '';
+        if (
+          !this.hasActiveEnrollmentAccess(
+            c,
+            user,
+            this.getCourseLedgerEntry(ledgerMap, courseKey),
+          )
+        ) {
+          continue;
+        }
         for (const cp of c.classProgress || []) {
           if (cp.classId) {
             targetClassId = cp.classId.toString();
@@ -2700,10 +2763,32 @@ export class CoursesService {
     }
 
     if (!classId) {
-      await this.verifyClassStreamAccess(userId, targetClassId, user);
+      await this.verifyClassStreamAccess(userId, targetClassId, user, deviceId);
     }
 
-    // D) Recreate purged stream record in a controlled manner
+    if (existingStream) {
+      const recovered = await this.activeStreamModel.findOneAndUpdate(
+        {
+          _id: existingStream._id,
+        },
+        {
+          status: 'ACTIVE',
+          classId: targetClassId,
+          heartbeatAt: new Date(),
+          expiresAt,
+        },
+        { returnDocument: 'after' },
+      );
+
+      if (recovered) {
+        console.log(
+          `[Heartbeat] Auto-recovered expired stream for user=${userId.slice(-6)}, device=${deviceId.slice(0, 8)}...`,
+        );
+        return { success: true, recovered: true };
+      }
+    }
+
+    // Recreate purged stream record in a controlled manner
     await this.activeStreamModel.create({
       userId,
       deviceId,
@@ -2729,9 +2814,11 @@ export class CoursesService {
     if (classId) {
       query.classId = classId;
     }
-    await this.activeStreamModel.findOneAndUpdate(query, {
-      status: 'ENDED',
-      expiresAt: new Date(Date.now() + 60000), // 60s grace window before TTL purge
+    await this.activeStreamModel.updateMany(query, {
+      $set: {
+        status: 'ENDED',
+        expiresAt: new Date(Date.now() + 60000), // 60s grace window before TTL purge
+      },
     });
 
     return { success: true };
@@ -2760,15 +2847,7 @@ export class CoursesService {
     );
     const purchased = access.hasAccess;
 
-    const isRecording =
-      String(course.type || '')
-        .trim()
-        .toLowerCase() === 'recording';
-    const firstTwoChapters = (course.chapters || []).slice(0, 2);
-    const isFreePreviewClass = firstTwoChapters.some((ch: any) =>
-      ch.classes?.some((cls: any) => cls._id?.toString() === classId),
-    );
-    const isUnlocked = purchased || (isRecording && isFreePreviewClass);
+    const isUnlocked = purchased || this.isFreePreviewClass(course, classId);
 
     if (!isUnlocked) {
       throw this.buildAccessForbiddenException(
@@ -2780,9 +2859,9 @@ export class CoursesService {
     }
 
     let foundClass: any = null;
-    for (const chapter of course.chapters) {
-      const cls = chapter.classes.find(
-        (c: any) => c._id.toString() === classId,
+    for (const chapter of course.chapters || []) {
+      const cls = chapter?.classes?.find(
+        (c: any) => c?._id?.toString() === classId,
       );
       if (cls) {
         foundClass = cls;
@@ -2794,7 +2873,12 @@ export class CoursesService {
       throw new NotFoundException('Class not found');
     }
 
-    const videoTarget = foundClass.videoUrl || foundClass.videoId;
+    const videoSource = this.getClassVideoSource(
+      course.type,
+      foundClass.videoSource,
+    );
+    const videoTarget =
+      foundClass.videoUrl || (videoSource === 's3' ? foundClass.videoId : '');
 
     if (!videoTarget) {
       throw new NotFoundException('Video not found for this class');
@@ -2846,15 +2930,7 @@ export class CoursesService {
     );
     const purchased = access.hasAccess;
 
-    const isRecording =
-      String(course.type || '')
-        .trim()
-        .toLowerCase() === 'recording';
-    const firstTwoChapters = (course.chapters || []).slice(0, 2);
-    const isFreePreviewClass = firstTwoChapters.some((ch: any) =>
-      ch.classes?.some((cls: any) => cls._id?.toString() === classId),
-    );
-    const isUnlocked = purchased || (isRecording && isFreePreviewClass);
+    const isUnlocked = purchased || this.isFreePreviewClass(course, classId);
 
     if (!isUnlocked) {
       throw this.buildAccessForbiddenException(
@@ -2866,9 +2942,9 @@ export class CoursesService {
     }
 
     let foundClass: any = null;
-    for (const chapter of course.chapters) {
-      const cls = chapter.classes.find(
-        (c: any) => c._id.toString() === classId,
+    for (const chapter of course.chapters || []) {
+      const cls = chapter?.classes?.find(
+        (c: any) => c?._id?.toString() === classId,
       );
       if (cls) {
         foundClass = cls;
@@ -2880,7 +2956,12 @@ export class CoursesService {
       throw new NotFoundException('Class not found');
     }
 
-    const videoTarget = foundClass.videoUrl || foundClass.videoId;
+    const videoSource = this.getClassVideoSource(
+      course.type,
+      foundClass.videoSource,
+    );
+    const videoTarget =
+      foundClass.videoUrl || (videoSource === 's3' ? foundClass.videoId : '');
     if (!videoTarget) {
       throw new NotFoundException('Video not found');
     }
@@ -2901,9 +2982,9 @@ export class CoursesService {
     }
 
     let foundClass: any = null;
-    for (const chapter of course.chapters) {
-      const cls = chapter.classes.find(
-        (c: any) => c._id.toString() === classId,
+    for (const chapter of course.chapters || []) {
+      const cls = chapter?.classes?.find(
+        (c: any) => c?._id?.toString() === classId,
       );
       if (cls) {
         foundClass = cls;

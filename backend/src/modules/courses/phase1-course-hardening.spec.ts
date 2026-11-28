@@ -1,17 +1,23 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { getModelToken } from '@nestjs/mongoose';
-import { ForbiddenException, ValidationPipe } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  UnauthorizedException,
+  ValidationPipe,
+} from '@nestjs/common';
 import { Types } from 'mongoose';
 import { CoursesService } from './courses.service';
 import { Course } from './schemas/course.schema';
 import { User } from '../auth/schemas/user.schema';
-import { ActiveStream } from './schemas/active-stream.schema';
+import { ActiveStream, ActiveStreamSchema } from './schemas/active-stream.schema';
 import { CourseEnquiry } from './schemas/course-enquiry.schema';
 import { SignedUrlService } from '../../common/aws/signed-url.service';
 import { HlsService } from './hls.service';
 import { EmailService } from '../../common/email/email.service';
 import { GetCoursesDto } from './dto/get-courses.dto';
 import { StartStreamDto, HeartbeatDto } from './dto/stream-lifecycle.dto';
+import { UpdateClassProgressDto } from './dto/update-class-progress.dto';
 
 describe('Phase 1 Course Data Redaction, Regex Escaping & Stream Access Hardening', () => {
   let service: CoursesService;
@@ -397,6 +403,126 @@ describe('Phase 1 Course Data Redaction, Regex Escaping & Stream Access Hardenin
           { type: 'body', metatype: HeartbeatDto },
         ),
       ).rejects.toThrow();
+    });
+
+    it('rejects spoofed totalPlayedSeconds > 86400 in UpdateClassProgressDto', async () => {
+      await expect(
+        pipe.transform(
+          { totalPlayedSeconds: 60000000 },
+          { type: 'body', metatype: UpdateClassProgressDto },
+        ),
+      ).rejects.toThrow();
+    });
+  });
+
+  describe('5. Phase 1 Stream & Progress Security Hardening', () => {
+    it('updateClassProgress rejects spoofed totalPlayedSeconds and completion without coveredSeconds', async () => {
+      mockCourseModel.findOne.mockResolvedValue(makeMockCourse('Recording'));
+      mockUserModel.findById.mockResolvedValue({
+        _id: userId,
+        account_Status: { isBlocked: false, isDeleted: false },
+        course: [{ courseId: courseId.toString(), status: 'active', classProgress: [] }],
+        gamification: { totalPoints: 0, rewardedClassIds: [], rewardedCourseIds: [], activityDates: [] },
+      });
+
+      await expect(
+        service.updateClassProgress(ch3PaidClassId.toString(), userId, {
+          currentTimeSeconds: 0,
+          durationSeconds: 1500,
+          totalCoveredSeconds: 0,
+          totalPlayedSeconds: 60000000,
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      await expect(
+        service.updateClassProgress(ch3PaidClassId.toString(), userId, {
+          currentTimeSeconds: 0,
+          durationSeconds: 1500,
+          totalCoveredSeconds: 0,
+          totalPlayedSeconds: 1400,
+          completed: true,
+        }),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('heartbeat rejects reactivation of ENDED stream when user is inactive or device is revoked', async () => {
+      // Inactive account
+      mockUserModel.findById.mockResolvedValue({
+        _id: userId,
+        account_Status: { isBlocked: false, isDeleted: false, isActive: false },
+        devices: [{ deviceId: 'dev-1', refreshTokenExpiry: new Date(Date.now() + 86400000) }],
+        course: [{ courseId: courseId.toString(), status: 'active', classProgress: [{ classId: ch3PaidClassId.toString() }] }],
+      });
+      await expect(service.heartbeat(userId, 'dev-1')).rejects.toThrow(
+        UnauthorizedException,
+      );
+      expect(mockActiveStreamModel.findOneAndUpdate).toHaveBeenCalledTimes(1); // Only Step 1 check, never Step 3 reactivation
+
+      // Revoked device (not in user.devices) with prior ENDED stream
+      mockActiveStreamModel.findOne.mockImplementation((query: any) => {
+        if (query.status === 'ACTIVE') return Promise.resolve(null);
+        return Promise.resolve({
+          _id: new Types.ObjectId(),
+          userId,
+          deviceId: 'dev-revoked',
+          classId: ch3PaidClassId.toString(),
+          status: 'ENDED',
+        });
+      });
+      mockUserModel.findById.mockResolvedValue({
+        _id: userId,
+        account_Status: { isBlocked: false, isDeleted: false, isActive: true },
+        devices: [{ deviceId: 'dev-active', refreshTokenExpiry: new Date(Date.now() + 86400000) }],
+        course: [{ courseId: courseId.toString(), status: 'active' }],
+      });
+
+      await expect(service.heartbeat(userId, 'dev-revoked')).rejects.toThrow(
+        UnauthorizedException,
+      );
+    });
+
+    it('startStream rejects unregistered devices, handles duplicate active stream (11000), and stopStream uses updateMany', async () => {
+      mockCourseModel.findOne.mockResolvedValue(makeMockCourse('Recording'));
+      mockUserModel.findById.mockResolvedValue({
+        _id: userId,
+        account_Status: { isBlocked: false, isDeleted: false },
+        devices: [{ deviceId: 'dev-1', refreshTokenExpiry: new Date(Date.now() + 86400000) }],
+        course: [],
+      });
+
+      await expect(
+        service.startStream(userId, ch1ClassId.toString(), 'dev-unknown'),
+      ).rejects.toThrow(UnauthorizedException);
+
+      // Concurrent 11000 from another device -> ForbiddenException
+      mockActiveStreamModel.create.mockRejectedValueOnce({ code: 11000 });
+      mockActiveStreamModel.findOne
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({ userId, deviceId: 'dev-other', status: 'ACTIVE' });
+
+      await expect(
+        service.startStream(userId, ch1ClassId.toString(), 'dev-1'),
+      ).rejects.toThrow(ForbiddenException);
+
+      // stopStream uses updateMany
+      await service.stopStream(userId, 'dev-1', ch1ClassId.toString());
+      expect(mockActiveStreamModel.updateMany).toHaveBeenCalledWith(
+        { userId, deviceId: 'dev-1', status: 'ACTIVE', classId: ch1ClassId.toString() },
+        expect.objectContaining({
+          $set: expect.objectContaining({ status: 'ENDED' }),
+        }),
+      );
+
+      // ActiveStreamSchema defines unique partial index for ACTIVE user stream
+      const indexes = ActiveStreamSchema.indexes();
+      expect(
+        indexes.some(
+          ([fields, opts]: any) =>
+            fields.userId === 1 &&
+            opts?.unique === true &&
+            opts?.partialFilterExpression?.status === 'ACTIVE',
+        ),
+      ).toBe(true);
     });
   });
 });

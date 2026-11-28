@@ -42,7 +42,10 @@ const CourseCard = memo(function CourseCard({ course }) {
 
   const imageUrl = getUploadUrl(course.coverImage) || course.coverImage || "";
 
-  const handleCardClick = () => navigate(`/courses/${course._id}/chapters`);
+  const handleCardClick = (e) => {
+    if (e?.target?.closest?.("button, a")) return;
+    navigate(`/courses/${course._id}/chapters`);
+  };
 
   const easePremium = [0.16, 1, 0.3, 1];
 
@@ -53,14 +56,6 @@ const CourseCard = memo(function CourseCard({ course }) {
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.45, ease: easePremium }}
         onClick={handleCardClick}
-        tabIndex={0}
-        role="button"
-        onKeyDown={(e) => {
-          if (e.key === "Enter" || e.key === " ") {
-            e.preventDefault();
-            handleCardClick();
-          }
-        }}
         aria-label={`Course: ${course.name}`}
         className="group relative flex flex-col overflow-hidden rounded-2xl border border-border hover:border-brand-mint/40 bg-surface-card cursor-pointer w-full h-full transition-all duration-300 shadow-xs hover:-translate-y-0.5 hover:shadow-md focus-ring"
       >

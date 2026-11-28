@@ -75,7 +75,7 @@ function createHlsConfig() {
   };
 }
 
-export const VideoPlayer = ({ src, refreshUrl, watermarkData, onProgress, initialTime }) => {
+export const VideoPlayer = ({ src, refreshUrl, watermarkData, onProgress, onEnded, playerRef: externalPlayerRef, initialTime }) => {
   const containerRef = useRef(null);
   const videoRef = useRef(null);
   const hlsRef = useRef(null);
@@ -251,6 +251,11 @@ export const VideoPlayer = ({ src, refreshUrl, watermarkData, onProgress, initia
 
     rebuildTimeoutRef.current = setTimeout(() => {
       if (generation !== recoveryGenerationRef.current) return;
+      if (!shouldPlay && videoRef.current?.paused && videoRef.current?.readyState >= 1) {
+        isRecoveringRef.current = false;
+        setPlayerStateSync(PLAYER_STATES.IDLE);
+        return;
+      }
       logRecoveryTelemetry('HARD_REBUILD_TIMEOUT', { generation, attempt: recoveryAttemptRef.current });
       if (recoveryAttemptRef.current < 2) {
         executeRecovery('rebuild-timeout-retry', { forceLevel: 3, targetTime: requestedTimeRef.current, wasPlaying: shouldPlay });
@@ -266,7 +271,7 @@ export const VideoPlayer = ({ src, refreshUrl, watermarkData, onProgress, initia
       if (generation !== recoveryGenerationRef.current || !videoRef.current || !effectiveSrc) return;
       const currentVideo = videoRef.current;
 
-      if (Hls.isSupported() && effectiveSrc.endsWith('.m3u8')) {
+      if (Hls.isSupported() && effectiveSrc.includes('.m3u8')) {
         const hls = new Hls(createHlsConfig());
         hlsRef.current = hls;
         hls.loadSource(effectiveSrc);
@@ -280,6 +285,11 @@ export const VideoPlayer = ({ src, refreshUrl, watermarkData, onProgress, initia
             currentVideo.play().catch(err => logRecoveryTelemetry('HARD_REBUILD_PLAY_PREVENTED', { error: err.message }));
           } else {
             try { currentVideo.pause(); } catch (e) {}
+            if (rebuildTimeoutRef.current) { clearTimeout(rebuildTimeoutRef.current); rebuildTimeoutRef.current = null; }
+            recoveryAttemptRef.current = 0;
+            recoveryLevelRef.current = 0;
+            isRecoveringRef.current = false;
+            setPlayerStateSync(PLAYER_STATES.IDLE);
           }
         });
         hls.on(Hls.Events.ERROR, async (_event, data) => {
@@ -317,6 +327,11 @@ export const VideoPlayer = ({ src, refreshUrl, watermarkData, onProgress, initia
             currentVideo.play().catch(() => {});
           } else {
             try { currentVideo.pause(); } catch (e) {}
+            if (rebuildTimeoutRef.current) { clearTimeout(rebuildTimeoutRef.current); rebuildTimeoutRef.current = null; }
+            recoveryAttemptRef.current = 0;
+            recoveryLevelRef.current = 0;
+            isRecoveringRef.current = false;
+            setPlayerStateSync(PLAYER_STATES.IDLE);
           }
         }, { once: true });
       }
@@ -431,7 +446,7 @@ export const VideoPlayer = ({ src, refreshUrl, watermarkData, onProgress, initia
     setPlayerStateSync(PLAYER_STATES.SEEKING);
     recordEvent('user_seek', { targetTime: clampedTarget, options });
 
-    const isHlsMissing = !hlsRef.current && Hls.isSupported() && activeSrcRef.current?.endsWith('.m3u8');
+    const isHlsMissing = !hlsRef.current && Hls.isSupported() && activeSrcRef.current?.includes('.m3u8');
     const isPipUnhealthy = !!video.error || isHlsMissing || playerStateRef.current === PLAYER_STATES.FATAL;
 
     if (isPipUnhealthy || options.forceRebuild) {
@@ -750,6 +765,14 @@ export const VideoPlayer = ({ src, refreshUrl, watermarkData, onProgress, initia
     return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
   }, [executeRecovery, recordEvent, logRecoveryTelemetry, isBuffering]);
 
+  useEffect(() => {
+    if (!externalPlayerRef || typeof externalPlayerRef !== 'object') return;
+    externalPlayerRef.current = { seekTo };
+    return () => {
+      externalPlayerRef.current = null;
+    };
+  }, [externalPlayerRef, seekTo]);
+
   // ── INITIAL MEDIA PIPELINE SETUP ──
   useEffect(() => {
     setPlaybackError(false);
@@ -770,7 +793,7 @@ export const VideoPlayer = ({ src, refreshUrl, watermarkData, onProgress, initia
       hlsRef.current = null;
     }
 
-    if (Hls.isSupported() && src.endsWith('.m3u8')) {
+    if (Hls.isSupported() && src.includes('.m3u8')) {
       const hls = new Hls(createHlsConfig());
       hlsRef.current = hls;
       hls.loadSource(src);
@@ -813,17 +836,32 @@ export const VideoPlayer = ({ src, refreshUrl, watermarkData, onProgress, initia
           executeRecovery('hls-buffer-stalled', { forceLevel: 1 });
         }
       });
-    } else {
-      const token = storage.getAccessToken();
-      let nativeSrc = src;
-      if (src && src.includes('.m3u8') && token && !src.includes('token=')) {
-        const separator = src.includes('?') ? '&' : '?';
-        nativeSrc = `${src}${separator}token=${encodeURIComponent(token)}`;
-      }
-      video.src = nativeSrc;
+
+      return () => {
+        if (hlsRef.current) {
+          try { hlsRef.current.detachMedia(); hlsRef.current.destroy(); } catch (e) {}
+          hlsRef.current = null;
+        }
+      };
     }
 
+    const token = storage.getAccessToken();
+    let nativeSrc = src;
+    if (src && src.includes('.m3u8') && token && !src.includes('token=')) {
+      const separator = src.includes('?') ? '&' : '?';
+      nativeSrc = `${src}${separator}token=${encodeURIComponent(token)}`;
+    }
+    const handleInitialNativeMetadata = () => {
+      const r = initialTimeRef.current;
+      if (r > 0 && Number.isFinite(r)) {
+        try { video.currentTime = r; } catch (e) {}
+      }
+    };
+    video.addEventListener('loadedmetadata', handleInitialNativeMetadata, { once: true });
+    video.src = nativeSrc;
+
     return () => {
+      video.removeEventListener('loadedmetadata', handleInitialNativeMetadata);
       if (hlsRef.current) {
         try { hlsRef.current.detachMedia(); hlsRef.current.destroy(); } catch (e) {}
         hlsRef.current = null;
@@ -969,6 +1007,10 @@ export const VideoPlayer = ({ src, refreshUrl, watermarkData, onProgress, initia
         disableRemotePlayback
         onPlay={() => setPlaying(true)}
         onPause={() => setPlaying(false)}
+        onEnded={() => {
+          setPlaying(false);
+          if (onEnded) onEnded();
+        }}
         onTimeUpdate={updateProgress}
         onWaiting={() => setIsBuffering(true)}
         onPlaying={() => setIsBuffering(false)}

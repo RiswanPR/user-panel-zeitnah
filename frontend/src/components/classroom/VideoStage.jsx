@@ -5,7 +5,7 @@ import VideoPlayer from '../player/VideoPlayer';
 import VideoWatermark from '../player/VideoWatermark';
 import FeatureErrorBoundary from '../common/FeatureErrorBoundary';
 import { isIOSAppOrWebView, isZeitnahNativeApp, getUploadUrl } from '../../utils/courseUi';
-import { toMilliseconds, normalizeToSeconds } from '../../utils/playerUnits';
+import { toMilliseconds, normalizeToSeconds, fromMilliseconds } from '../../utils/playerUnits';
 
 export default function VideoStage({
   isS3Video,
@@ -25,6 +25,8 @@ export default function VideoStage({
   onVdoReload,
   onRefreshPlaybackUrl,
   onProgressUpdate,
+  onVideoEnded,
+  s3PlayerRef,
   isOverlayOpen = false,
 }) {
   const [showEmbeddedAnyway, setShowEmbeddedAnyway] = useState(false);
@@ -52,6 +54,12 @@ export default function VideoStage({
   const userDismissedRef = useRef({});
   const isNativePlayerOpenRef = useRef(false);
   const lastLayoutRef = useRef(null);
+
+  // Reset per-lesson transient UI flags when switching classes
+  useEffect(() => {
+    setNativeError(null);
+    setShowEmbeddedAnyway(false);
+  }, [currentLessonKey]);
 
   const setIframeRef = useCallback(
     (node) => {
@@ -228,21 +236,21 @@ export default function VideoStage({
         return;
       }
 
-      // Explicitly normalize units: native SDK passes ms, web handlers require seconds
+      // Explicitly normalize units: native SDK passes ms in *Ms fields, web/seconds handlers pass seconds
       const currentTimeSeconds =
         typeof event?.currentTimeSeconds === 'number'
-          ? event.currentTimeSeconds
+          ? normalizeToSeconds(event.currentTimeSeconds)
           : typeof event?.currentTimeMs === 'number'
-          ? normalizeToSeconds(event.currentTimeMs)
+          ? fromMilliseconds(event.currentTimeMs)
           : typeof event?.currentTime === 'number'
           ? normalizeToSeconds(event.currentTime)
           : 0;
 
       const durationSeconds =
         typeof event?.durationSeconds === 'number' && event.durationSeconds > 0
-          ? event.durationSeconds
+          ? normalizeToSeconds(event.durationSeconds)
           : typeof event?.durationMs === 'number' && event.durationMs > 0
-          ? normalizeToSeconds(event.durationMs)
+          ? fromMilliseconds(event.durationMs)
           : undefined;
 
       if (typeof currentTimeSeconds === 'number' && onProgressUpdate) {
@@ -409,11 +417,14 @@ export default function VideoStage({
           {isS3Video ? (
             videoData?.playbackUrl ? (
               <VideoPlayer
+                key={classId || videoData.playbackUrl}
                 src={videoData.playbackUrl}
                 refreshUrl={onRefreshPlaybackUrl}
                 watermarkData={videoData.watermarkData}
                 initialTime={Number(classProgress?.lastPositionSeconds || 0)}
                 onProgress={onProgressUpdate}
+                onEnded={onVideoEnded}
+                playerRef={s3PlayerRef}
               />
             ) : videoData?.error ? (
               <div className="flex flex-col items-center justify-center p-6 text-center text-white space-y-3">

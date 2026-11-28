@@ -139,7 +139,7 @@ export class Course {
   Total_Fees!: string;
 
   @Prop({
-    enum: ['online', 'Recording'],
+    enum: ['online', 'Online', 'recording', 'Recording'],
   })
   type!: string;
 

@@ -38,6 +38,7 @@ export type UserDevice = {
   refreshToken: string | null;
   refreshTokenExpiry: Date | null;
   previousRefreshToken?: string | null;
+  tokenRotatedAt?: Date | null;
 };
 
 export type PushDevice = {
@@ -201,6 +202,11 @@ export class User {
 
         previousRefreshToken: {
           type: String,
+          default: null,
+        },
+
+        tokenRotatedAt: {
+          type: Date,
           default: null,
         },
       },
@@ -591,6 +597,7 @@ export class User {
       'MENTOR',
       'RECRUITER',
       'FOUNDER',
+      'ADMIN',
     ],
   })
   primaryRole!: string;

@@ -76,8 +76,14 @@ export function validateCsrfRequest(req: Request): CsrfValidationResult {
     }
 
     const requestPath = req.originalUrl || req.url || '';
+    const normalizedPath = requestPath
+      .split('?')[0]
+      .split('#')[0]
+      .replace(/\/+$/, '');
     const isSendBeaconStopStream =
-      method === 'POST' && requestPath.includes('/courses/stop-stream');
+      method === 'POST' &&
+      (normalizedPath === '/api/courses/stop-stream' ||
+        normalizedPath === '/courses/stop-stream');
 
     if (!isSendBeaconStopStream) {
       const hasCustomHeader = Boolean(

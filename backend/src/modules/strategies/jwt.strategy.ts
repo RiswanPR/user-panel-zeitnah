@@ -74,13 +74,27 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       throw new UnauthorizedException('User not found');
     }
 
-    // BLOCKED ACCOUNT
+    // BLOCKED / DELETED / INACTIVE / UNVERIFIED ACCOUNT
     if (user.account_Status?.isBlocked || user.account_Status?.isDeleted) {
       this.logAuthEvent('ACCOUNT_RESTRICTED', {
         userId: payload.userId,
         deviceId: payload.deviceId,
       });
       throw new UnauthorizedException('Account restricted');
+    }
+    if (user.account_Status?.isActive === false) {
+      this.logAuthEvent('ACCOUNT_INACTIVE', {
+        userId: payload.userId,
+        deviceId: payload.deviceId,
+      });
+      throw new UnauthorizedException('Account inactive');
+    }
+    if (user.account_Status?.isVerified === false) {
+      this.logAuthEvent('ACCOUNT_UNVERIFIED', {
+        userId: payload.userId,
+        deviceId: payload.deviceId,
+      });
+      throw new UnauthorizedException('Account not verified');
     }
 
     // CHECK DEVICE SESSION

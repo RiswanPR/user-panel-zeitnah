@@ -59,7 +59,10 @@ const FeaturedRecordingCard = memo(function FeaturedRecordingCard({ course }) {
 
   const imageUrl = getUploadUrl(course.coverImage) || course.coverImage || "";
 
-  const handleCardClick = () => navigate(`/courses/${course._id}/chapters`);
+  const handleCardClick = (e) => {
+    if (e?.target?.closest?.("button, a")) return;
+    navigate(`/courses/${course._id}/chapters`);
+  };
 
   const handleCTA = (e) => {
     e.stopPropagation();
@@ -81,14 +84,6 @@ const FeaturedRecordingCard = memo(function FeaturedRecordingCard({ course }) {
         onMouseMove={onMouseMove}
         onMouseLeave={onMouseLeave}
         onClick={handleCardClick}
-        tabIndex={0}
-        role="button"
-        onKeyDown={(e) => {
-          if (e.key === "Enter" || e.key === " ") {
-            e.preventDefault();
-            handleCardClick();
-          }
-        }}
         aria-label={`Featured masterclass: ${course.name}`}
         className="group relative overflow-hidden rounded-3xl border border-border hover:border-emerald-600/40 dark:hover:border-brand-mint/40 bg-surface-card zn-gradient-card-subtle cursor-pointer transition-all duration-300 shadow-md hover:shadow-xl hover:-translate-y-0.5 focus-ring"
       >

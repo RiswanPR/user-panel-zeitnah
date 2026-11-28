@@ -2,7 +2,7 @@ import React from "react";
 import { AlertCircle, RefreshCw, MessageSquare } from "lucide-react";
 import ErrorFeedbackModal from "../ErrorFeedbackModal";
 import { collectDiagnostics } from "../../utils/diagnostics";
-import { storage } from "../../services/storage";
+import { storage, getApiBaseUrl } from "../../services/storage";
 import { isChunkLoadError } from "../../utils/lazyWithRetry";
 import ChunkLoadRecoveryFallback from "./ChunkLoadRecoveryFallback";
 
@@ -19,9 +19,22 @@ class FeatureErrorBoundary extends React.Component {
 
   static getDerivedStateFromError(error) {
     const chunkError = isChunkLoadError(error);
-    return { 
+    return {
       hasError: true,
       isChunkError: chunkError,
+      errorData: chunkError
+        ? null
+        : {
+            correlationId:
+              (typeof crypto !== "undefined" && crypto.randomUUID?.()) ||
+              `feature-${Date.now()}`,
+            timestamp: new Date().toISOString(),
+            error: {
+              name: error?.name || "Error",
+              message: error?.message || String(error),
+              stack: error?.stack || "",
+            },
+          },
     };
   }
 
@@ -64,13 +77,16 @@ class FeatureErrorBoundary extends React.Component {
     }
 
     try {
-      const diagnostics = await collectDiagnostics(error, errorInfo.componentStack);
-      diagnostics.correlationId = crypto.randomUUID?.() || `feature-${Date.now()}`;
+      const diagnostics = await collectDiagnostics(error, errorInfo?.componentStack);
+      diagnostics.correlationId =
+        this.state.errorData?.correlationId ||
+        crypto.randomUUID?.() ||
+        `feature-${Date.now()}`;
       this.setState({ errorData: diagnostics, isChunkError: false });
 
       // Silent telemetry dispatch
       const token = await storage.getAccessToken();
-      const baseURL = import.meta.env.VITE_API_BASE_URL || "https://zeitnahacademy.com/api";
+      const baseURL = getApiBaseUrl();
       fetch(`${baseURL}/error-reports`, {
         method: "POST",
         headers: {

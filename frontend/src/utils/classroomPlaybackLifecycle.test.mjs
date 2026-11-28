@@ -705,4 +705,59 @@ describe('Zeitnah VdoCipher — Phase 1 & 1.1: Progress Integrity & Player Lifec
       assert.equal(postedPayloads.length, 2, 'Duplicate completion save must not be dispatched');
     });
   });
+
+  describe('Part 8: Phase 2 Classroom Parity, VideoPlayer Resilience & Sidebar/Tabs State', () => {
+    it('VideoPlayer uses includes(".m3u8"), guards paused Tier-3 rebuild timeouts, seeks native initialTime, and forwards onEnded', async () => {
+      const fs = await import('node:fs');
+      const path = await import('node:path');
+      const { fileURLToPath } = await import('node:url');
+      const dir = path.dirname(fileURLToPath(import.meta.url));
+      const videoPlayerSrc = fs.readFileSync(
+        path.resolve(dir, '../components/player/VideoPlayer.jsx'),
+        'utf8',
+      );
+      const videoStageSrc = fs.readFileSync(
+        path.resolve(dir, '../components/classroom/VideoStage.jsx'),
+        'utf8',
+      );
+
+      assert.equal(
+        videoPlayerSrc.includes(".endsWith('.m3u8')"),
+        false,
+        'VideoPlayer must use includes(".m3u8") for signed query-string URLs',
+      );
+      assert.match(videoPlayerSrc, /includes\('\.m3u8'\)/);
+      assert.match(videoPlayerSrc, /!shouldPlay && videoRef\.current\?\.paused/);
+      assert.match(videoPlayerSrc, /video\.addEventListener\('loadedmetadata', handleInitialNativeMetadata/);
+      assert.match(videoPlayerSrc, /onEnded=\{?\(\) =>/);
+      assert.match(videoStageSrc, /key=\{classId \|\| videoData\.playbackUrl\}/);
+      assert.match(videoStageSrc, /onEnded=\{onVideoEnded\}/);
+    });
+
+    it('ClassView wires VdoCipher completion effects, global keepalive flush, S3 seek, CurriculumSidebar collapse lock, and LessonTabs draft reset', async () => {
+      const fs = await import('node:fs');
+      const path = await import('node:path');
+      const { fileURLToPath } = await import('node:url');
+      const dir = path.dirname(fileURLToPath(import.meta.url));
+      const classViewSrc = fs.readFileSync(
+        path.resolve(dir, '../pages/courses/ClassView.jsx'),
+        'utf8',
+      );
+      const sidebarSrc = fs.readFileSync(
+        path.resolve(dir, '../components/classroom/CurriculumSidebar.jsx'),
+        'utf8',
+      );
+      const tabsSrc = fs.readFileSync(
+        path.resolve(dir, '../components/classroom/LessonTabs.jsx'),
+        'utf8',
+      );
+
+      assert.match(classViewSrc, /flushSnapshotWithKeepalive/);
+      assert.match(classViewSrc, /!wasCompletedBeforeSave && \(res\.data\?\.classProgress\?\.completed \|\| body\.completed\)/);
+      assert.match(classViewSrc, /s3PlayerRef\.current\?\.seekTo/);
+      assert.match(classViewSrc, /\}, \[routeClassId\]\);/);
+      assert.match(sidebarSrc, /lastAutoExpandKeyRef/);
+      assert.match(tabsSrc, /setBookmarkLabel\(''\);\s*setNewNoteText\(''\);\s*setNewNoteTimestamp\(null\);/);
+    });
+  });
 });

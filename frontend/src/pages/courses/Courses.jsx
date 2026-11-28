@@ -1,7 +1,9 @@
-import { useEffect, useMemo, useState, useContext, useCallback } from "react";
+import { useEffect, useMemo, useState, useContext, useCallback, useRef } from "react";
+import { useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
 import {
   BookOpen,
+  Lock,
   RefreshCw,
   Search,
   Sparkles,
@@ -21,6 +23,7 @@ import ZeitnahTopographyPattern from "../../components/courses/ZeitnahTopography
 import api from "../../services/api";
 import { useImagePreloader } from "../../hooks/useImagePreloader";
 import { AuthContext } from "../../context/AuthContext";
+import { buildCourseViewError } from "../../utils/courseUi";
 
 /* ══════════════════════════════════════════════════════════════════
    PRIORITIZATION & SORTING HELPERS
@@ -47,12 +50,15 @@ function sortRecordingCourses(courses) {
   });
 }
 
-/** Pick the single most in-progress enrolled course for the Continue Learning banner */
+/** Pick the single most in-progress accessible enrolled course for the Continue Learning banner */
 function pickContinueCourse(courses) {
   return (
     courses
       .filter(
         (c) =>
+          !c.feeBlocked &&
+          !c.isExpired &&
+          (!!c.purchased || !!c.isPurchased || !!c.isEnrolled) &&
           c.learningProgress &&
           c.learningProgress.completionPercent > 0 &&
           c.learningProgress.completionPercent < 100
@@ -213,62 +219,50 @@ function CardSkeleton() {
 
 function Courses() {
   const { user } = useContext(AuthContext);
+  const navigate = useNavigate();
   const [courses, setCourses] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [search, setSearch] = useState("");
   const [activeTab, setActiveTab] = useState("all");
+  const requestSeqRef = useRef(0);
 
   /* ── Load Course Library ── */
   const loadCourses = useCallback(async () => {
+    const seq = ++requestSeqRef.current;
     try {
       setLoading(true);
       setError(null);
+      setCourses([]);
       let endpoint = "/courses";
       if (activeTab === "my") {
         endpoint = "/courses/my";
       } else if (activeTab !== "all") {
-        endpoint = `/courses?type=${activeTab}`;
+        endpoint = `/courses?type=${encodeURIComponent(String(activeTab).toLowerCase())}`;
       }
       const res = await api.get(endpoint);
-      setCourses(res.data.courses || []);
+      if (seq === requestSeqRef.current) {
+        setCourses(res.data?.courses || []);
+      }
     } catch (err) {
-      console.error("Failed to load courses:", err);
-      setError("Unable to load course library. Please check your connection.");
+      if (seq !== requestSeqRef.current) return;
+      const parsed = buildCourseViewError(err, {
+        fallbackMessage: "Unable to load course library. Please check your connection.",
+      });
+      if (!parsed.isCancelled) {
+        console.error("Failed to load courses:", err);
+        setError(parsed);
+      }
     } finally {
-      setLoading(false);
+      if (seq === requestSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [activeTab]);
 
   useEffect(() => {
-    let mounted = true;
-    const fetchOnTabChange = async () => {
-      try {
-        let endpoint = "/courses";
-        if (activeTab === "my") {
-          endpoint = "/courses/my";
-        } else if (activeTab !== "all") {
-          endpoint = `/courses?type=${activeTab}`;
-        }
-        const res = await api.get(endpoint);
-        if (mounted) {
-          setCourses(res.data.courses || []);
-          setError(null);
-        }
-      } catch (err) {
-        if (mounted) {
-          console.error("Failed to load courses:", err);
-          setError("Unable to load course library. Please check your connection.");
-        }
-      } finally {
-        if (mounted) setLoading(false);
-      }
-    };
-    void fetchOnTabChange();
-    return () => {
-      mounted = false;
-    };
-  }, [activeTab]);
+    void loadCourses();
+  }, [loadCourses]);
 
   /* ── Filtered & partitioned courses ── */
   const { recordingCourses, onlineCourses, allFiltered, enrolledCourses } = useMemo(() => {
@@ -377,24 +371,38 @@ function Courses() {
       {error && !loading && (
         <div className="rounded-3xl border border-amber-500/25 dark:border-brand-yellow/20 bg-surface-card p-8 sm:p-12 text-center space-y-5 max-w-lg mx-auto shadow-2xl relative overflow-hidden">
           <div className="w-12 h-12 rounded-2xl bg-amber-500/10 dark:bg-brand-yellow/10 border border-amber-500/30 dark:border-brand-yellow/25 flex items-center justify-center mx-auto text-amber-700 dark:text-brand-yellow">
-            <RefreshCw className="w-5 h-5" />
+            {error.isAuthError ? <Lock className="w-5 h-5" /> : <RefreshCw className="w-5 h-5" />}
           </div>
           <div className="space-y-1.5">
             <h3 className="font-heading font-extrabold text-lg text-text-primary uppercase tracking-tight">
-              Connection Disrupted
+              {error.isAuthError
+                ? "Session Expired"
+                : error.isRateLimited
+                  ? "Too Many Requests"
+                  : "Connection Disrupted"}
             </h3>
             <p className="text-xs text-text-secondary leading-relaxed max-w-sm mx-auto">
-              {error}
+              {typeof error === "string" ? error : error.message}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={loadCourses}
-            className="zn-btn-primary min-h-[44px] rounded-2xl px-6 py-3 font-heading font-extrabold text-xs uppercase tracking-wider transition-all cursor-pointer shadow-md inline-flex items-center gap-2.5"
-          >
-            <RefreshCw className="w-4 h-4" />
-            <span>Retry Connection</span>
-          </button>
+          {error.isAuthError ? (
+            <button
+              type="button"
+              onClick={() => navigate("/login")}
+              className="zn-btn-primary min-h-[44px] rounded-2xl px-6 py-3 font-heading font-extrabold text-xs uppercase tracking-wider transition-all cursor-pointer shadow-md inline-flex items-center gap-2.5"
+            >
+              <span>Sign In</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={loadCourses}
+              className="zn-btn-primary min-h-[44px] rounded-2xl px-6 py-3 font-heading font-extrabold text-xs uppercase tracking-wider transition-all cursor-pointer shadow-md inline-flex items-center gap-2.5"
+            >
+              <RefreshCw className="w-4 h-4" />
+              <span>Retry Connection</span>
+            </button>
+          )}
         </div>
       )}
 

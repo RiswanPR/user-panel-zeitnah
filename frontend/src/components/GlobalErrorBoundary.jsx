@@ -1,7 +1,7 @@
 import React from "react";
 import ErrorFeedbackModal from "./ErrorFeedbackModal";
 import { collectDiagnostics } from "../utils/diagnostics";
-import { storage } from "../services/storage";
+import { storage, getApiBaseUrl } from "../services/storage";
 import { isChunkLoadError } from "../utils/lazyWithRetry";
 import ChunkLoadRecoveryFallback from "./common/ChunkLoadRecoveryFallback";
 
@@ -17,9 +17,22 @@ class GlobalErrorBoundary extends React.Component {
 
   static getDerivedStateFromError(error) {
     const chunkError = isChunkLoadError(error);
-    return { 
+    return {
       hasError: true,
       isChunkError: chunkError,
+      errorData: chunkError
+        ? null
+        : {
+            correlationId:
+              (typeof crypto !== "undefined" && crypto.randomUUID?.()) ||
+              `global-${Date.now()}`,
+            timestamp: new Date().toISOString(),
+            error: {
+              name: error?.name || "Error",
+              message: error?.message || String(error),
+              stack: error?.stack || "",
+            },
+          },
     };
   }
 
@@ -64,15 +77,18 @@ class GlobalErrorBoundary extends React.Component {
     }
 
     // Genuine application runtime error: collect diagnostics and allow ErrorFeedbackModal
-    const diagnostics = await collectDiagnostics(error, errorInfo.componentStack);
-    diagnostics.correlationId = crypto.randomUUID?.() || "fallback-uuid";
-
-    this.setState({ errorData: diagnostics, isChunkError: false });
-
-    // Try to silently send an initial report to ensure we catch real bugs
     try {
+      const diagnostics = await collectDiagnostics(error, errorInfo?.componentStack);
+      diagnostics.correlationId =
+        this.state.errorData?.correlationId ||
+        crypto.randomUUID?.() ||
+        "fallback-uuid";
+
+      this.setState({ errorData: diagnostics, isChunkError: false });
+
+      // Try to silently send an initial report to ensure we catch real bugs
       const token = await storage.getAccessToken();
-      fetch(`${import.meta.env.VITE_API_BASE_URL || "https://zeitnahacademy.com/api"}/error-reports`, {
+      fetch(`${getApiBaseUrl()}/error-reports`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",

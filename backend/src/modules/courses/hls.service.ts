@@ -7,7 +7,7 @@ import {
 import { S3Service } from '../../common/aws/s3.service';
 import { SignedUrlService } from '../../common/aws/signed-url.service';
 import { GetObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
-import { exec } from 'child_process';
+import { execFile } from 'child_process';
 import { promisify } from 'util';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -15,7 +15,7 @@ import * as os from 'os';
 import { pipeline } from 'stream/promises';
 import { Readable } from 'stream';
 
-const execPromise = promisify(exec);
+const execFilePromise = promisify(execFile);
 
 @Injectable()
 export class HlsService {
@@ -32,7 +32,7 @@ export class HlsService {
    */
   async isFfmpegAvailable(): Promise<boolean> {
     try {
-      await execPromise('ffmpeg -version');
+      await execFilePromise('ffmpeg', ['-version']);
       return true;
     } catch {
       return false;
@@ -103,9 +103,29 @@ export class HlsService {
       const m3u8Filename = 'playlist.m3u8';
       const outputM3u8Path = path.join(outputDir, m3u8Filename);
 
-      const ffmpegCmd = `ffmpeg -i "${inputFilePath}" -profile:v baseline -level 3.0 -s 1280x720 -start_number 0 -hls_time 10 -hls_list_size 0 -f hls "${outputM3u8Path}"`;
-
-      await execPromise(ffmpegCmd);
+      await execFilePromise(
+        'ffmpeg',
+        [
+          '-i',
+          inputFilePath,
+          '-profile:v',
+          'baseline',
+          '-level',
+          '3.0',
+          '-s',
+          '1280x720',
+          '-start_number',
+          '0',
+          '-hls_time',
+          '10',
+          '-hls_list_size',
+          '0',
+          '-f',
+          'hls',
+          outputM3u8Path,
+        ],
+        { maxBuffer: 50 * 1024 * 1024 },
+      );
       this.logger.log(`HLS conversion completed in ${outputDir}`);
 
       // 3. Upload all generated files back to S3 via streams (Zero heap buffering)
@@ -147,15 +167,30 @@ export class HlsService {
     }
   }
 
+  private resolvePlaylistChildKey(folderPrefix: string, uri: string): string {
+    const cleanUri = uri.trim();
+    if (/^https?:\/\//i.test(cleanUri)) {
+      return cleanUri;
+    }
+    if (cleanUri.startsWith('/')) {
+      return cleanUri.replace(/^\/+/, '');
+    }
+    return folderPrefix + cleanUri;
+  }
+
   /**
-   * Fetches the m3u8 playlist from S3, parses it, and replaces every .ts segment
-   * with a dynamically generated S3 Signed URL.
+   * Fetches the m3u8 playlist from S3, parses it, and replaces segment/key/variant URIs
+   * with dynamically generated S3 Signed URLs.
    */
   async getSecurePlaylist(objectKey: string): Promise<string> {
     try {
+      const normalizedKey = String(objectKey || '')
+        .trim()
+        .replace(/^s3:\/\/[^/]+\//i, '')
+        .replace(/^\/+/, '');
       const command = new GetObjectCommand({
         Bucket: this.s3Service.bucketName,
-        Key: objectKey,
+        Key: normalizedKey,
       });
       const response = await this.s3Service.s3Client.send(command);
 
@@ -165,35 +200,57 @@ export class HlsService {
 
       const playlistContent = await response.Body.transformToString();
       const lines = playlistContent.split('\n');
+      const folderPrefix = normalizedKey.substring(
+        0,
+        normalizedKey.lastIndexOf('/') + 1,
+      );
 
       const signedLines = await Promise.all(
         lines.map(async (line) => {
           const trimmed = line.trim();
-          // If it's a TS segment relative path
-          if (trimmed && !trimmed.startsWith('#') && trimmed.endsWith('.ts')) {
-            // Construct the full object key for the segment
-            // Assuming segments are in the same directory as the m3u8
-            const folderPrefix = objectKey.substring(
-              0,
-              objectKey.lastIndexOf('/') + 1,
-            );
-            const segmentKey = folderPrefix + trimmed;
+          if (!trimmed) {
+            return line;
+          }
 
-            // Generate a signed URL for this segment valid for 24 hours
-            // (playlist is fetched once at load time — outlasts long study sessions)
-            const signedUrl =
+          // Sign URI="..." attributes in tags such as #EXT-X-KEY, #EXT-X-MAP, #EXT-X-MEDIA
+          if (trimmed.startsWith('#')) {
+            const uriMatch = trimmed.match(/URI="([^"]+)"/i);
+            if (!uriMatch || !uriMatch[1]) {
+              return line;
+            }
+            const targetKey = this.resolvePlaylistChildKey(
+              folderPrefix,
+              uriMatch[1],
+            );
+            const signedUri =
               await this.signedUrlService.generateSignedVideoUrl(
-                segmentKey,
+                targetKey,
                 86400,
               );
-            return signedUrl;
+            return line.replace(
+              /URI="([^"]+)"/i,
+              `URI="${signedUri}"`,
+            );
           }
-          return line;
+
+          // Sign media segments (.ts, .m4s, .mp4, .aac) and variant manifests (.m3u8)
+          const childKey = this.resolvePlaylistChildKey(folderPrefix, trimmed);
+          return this.signedUrlService.generateSignedVideoUrl(childKey, 86400);
         }),
       );
 
       return signedLines.join('\n');
-    } catch (error) {
+    } catch (error: any) {
+      if (error instanceof NotFoundException) {
+        throw error;
+      }
+      if (
+        error?.name === 'NoSuchKey' ||
+        error?.Code === 'NoSuchKey' ||
+        error?.$metadata?.httpStatusCode === 404
+      ) {
+        throw new NotFoundException('Playlist not found');
+      }
       this.logger.error(
         `Error generating secure playlist for ${objectKey}`,
         error,

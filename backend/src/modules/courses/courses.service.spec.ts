@@ -187,15 +187,7 @@ describe('CoursesService — My Learning & Role Resilience', () => {
       expect(result.summary).toBeDefined();
       expect(result.summary.totalCourses).toBe(1);
       expect(result.courses).toBeDefined();
-      expect(mockUserModel.updateOne).toHaveBeenCalledWith(
-        { _id: mockStudentUser._id },
-        {
-          $set: {
-            course: mockStudentUser.course,
-            gamification: mockStudentUser.gamification,
-          },
-        },
-      );
+      expect(mockUserModel.updateOne).not.toHaveBeenCalled();
     });
 
     it('handles educator / instructor user without Mongoose role validation error', async () => {
@@ -223,7 +215,7 @@ describe('CoursesService — My Learning & Role Resilience', () => {
 
       expect(result).toBeDefined();
       expect(result.summary.totalCourses).toBe(0);
-      expect(mockUserModel.updateOne).toHaveBeenCalled();
+      expect(mockUserModel.updateOne).not.toHaveBeenCalled();
     });
 
     it('handles user with unmigrated legacy role without validation failure', async () => {
@@ -246,14 +238,14 @@ describe('CoursesService — My Learning & Role Resilience', () => {
       mockUserModel.findById.mockResolvedValue(mockLegacyUser);
       mockCourseModel.find.mockResolvedValue([]);
 
-      // Because atomic updateOne is used, full-document validation on mockLegacyUser.role is not triggered
+      // GET overview endpoints remain read-only without mutating user documents
       const result = await service.getMyLearningOverview(
         mockLegacyUser._id.toString(),
       );
 
       expect(result).toBeDefined();
       expect(result.summary).toBeDefined();
-      expect(mockUserModel.updateOne).toHaveBeenCalled();
+      expect(mockUserModel.updateOne).not.toHaveBeenCalled();
     });
 
     it('throws NotFoundException when user is not found', async () => {
@@ -266,7 +258,7 @@ describe('CoursesService — My Learning & Role Resilience', () => {
   });
 
   describe('getMyPointsOverview()', () => {
-    it('returns gamification points overview via atomic updateOne', async () => {
+    it('returns gamification points overview without mutating DB on GET', async () => {
       const mockUser = {
         _id: new Types.ObjectId(),
         email: 'user@zeitnah.com',
@@ -286,14 +278,7 @@ describe('CoursesService — My Learning & Role Resilience', () => {
 
       expect(result).toBeDefined();
       expect(result.gamification).toBeDefined();
-      expect(mockUserModel.updateOne).toHaveBeenCalledWith(
-        { _id: mockUser._id },
-        {
-          $set: {
-            gamification: mockUser.gamification,
-          },
-        },
-      );
+      expect(mockUserModel.updateOne).not.toHaveBeenCalled();
     });
   });
 

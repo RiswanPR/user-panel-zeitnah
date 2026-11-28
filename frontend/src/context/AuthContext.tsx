@@ -87,6 +87,7 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
 
     const loadUser = async () => {
       try {
+        await storage.ready();
         let token = storage.getAccessToken();
 
         // If access token is missing or expired, attempt refresh via native token or web HttpOnly cookie
@@ -95,18 +96,29 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
           sessionExpiresAt && Date.now() < new Date(sessionExpiresAt).getTime()
         );
         const hasWebSession = !storage.isNativeApp() && hasValidSessionMarker;
+        let refreshFailedTransiently = false;
         if ((!token || storage.isAccessTokenExpired()) && (storage.getRefreshToken() || hasWebSession)) {
           try {
             token = await getRefreshedToken();
-          } catch {
-            // Refresh failed permanently
+          } catch (refreshError: any) {
+            const status = refreshError?.response?.status;
+            const isTransient =
+              !refreshError?.response ||
+              status >= 500 ||
+              Boolean(refreshError?.isOffline) ||
+              Boolean(refreshError?.isTimeout);
+            if (isTransient) {
+              refreshFailedTransiently = true;
+            }
             token = null;
           }
         }
 
         if (!token) {
-          if (mounted) {
+          if (mounted && !refreshFailedTransiently) {
             setUser(null);
+          }
+          if (mounted) {
             setLoading(false);
           }
           return;
@@ -118,6 +130,9 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
           queryFn: async () => (await api.get("/auth/me")).data,
           staleTime: 1000 * 60 * 5,
         });
+        if (authData?.sessionExpiresAt) {
+          storage.setSessionExpiresAt(authData.sessionExpiresAt);
+        }
         if (mounted) {
           const authUser = authData?.user;
           if (authUser) {
@@ -147,11 +162,19 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
           // Sync push token with backend if device is registered
           nativeNotifications.registerForPushNotifications().catch(() => { });
         }
-      } catch (error) {
-        storage.clearAuth();
-        queryClient.clear();
-        if (mounted) {
-          setUser(null);
+      } catch (error: any) {
+        const status = error?.response?.status;
+        const isTransient =
+          !error?.response ||
+          status >= 500 ||
+          Boolean(error?.isOffline) ||
+          Boolean(error?.isTimeout);
+        if (!isTransient) {
+          storage.clearAuth();
+          queryClient.clear();
+          if (mounted) {
+            setUser(null);
+          }
         }
       } finally {
         if (mounted) {

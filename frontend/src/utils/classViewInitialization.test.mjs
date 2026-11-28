@@ -271,6 +271,108 @@ describe('ClassView Initialization & Error Handling Regression', () => {
     }
   });
 
+  it('displays Course Access On Hold instead of calling start-stream or navigate(-1) on 403 fee hold', async () => {
+    const server = await createServer({
+      root: FRONTEND_ROOT,
+      server: { host: '127.0.0.1', port: 0, strictPort: false },
+      logLevel: 'silent',
+    });
+
+    let browser;
+    try {
+      await server.listen();
+      const address = server.httpServer.address();
+      const baseUrl = `http://127.0.0.1:${address.port}`;
+
+      browser = await chromium.launch({ headless: true });
+      const context = await browser.newContext();
+      const page = await context.newPage();
+
+      let startStreamCalled = false;
+      const jwt = createTestJwt();
+      const sessionExpiresAt = new Date(Date.now() + 3600_000).toISOString();
+
+      await page.addInitScript((expiresAt) => {
+        window.localStorage.setItem('sessionExpiresAt', expiresAt);
+        window.localStorage.setItem(
+          'zeitnah_onboarding_v1',
+          JSON.stringify({ version: 1, completed: true, skipped: false, currentStep: 0 }),
+        );
+      }, sessionExpiresAt);
+
+      await page.route('**/api/**', async (route) => {
+        const reqUrl = new URL(route.request().url());
+        const p = reqUrl.pathname;
+
+        const json = (body, status = 200) =>
+          route.fulfill({
+            status,
+            contentType: 'application/json',
+            body: JSON.stringify(body),
+          });
+
+        if (p.endsWith('/auth/refresh-token')) {
+          return json({ accessToken: jwt, sessionExpiresAt });
+        }
+        if (p.endsWith('/auth/me')) {
+          return json({
+            user: {
+              _id: 'student-1',
+              userId: 'student-1',
+              name: 'Test Student',
+              username: 'teststudent',
+              usernameClaimed: true,
+              email: 'student@example.com',
+              role: 'student',
+              primaryRole: 'student',
+            },
+          });
+        }
+        if (p.endsWith('/profile/me')) {
+          return json({ user: { _id: 'student-1', name: 'Test Student' } });
+        }
+        if (p.includes('/courses/class/') && !p.endsWith('/progress')) {
+          return json(
+            {
+              success: false,
+              code: 'COURSE_FEE_BLOCKED',
+              message: 'Installment #2 overdue',
+              feeBlocked: true,
+              accessReason: 'Installment #2 overdue',
+              accessStatus: 'denied_fee',
+              feeDeadline: '2026-12-10T00:00:00.000Z',
+              isExpired: false,
+              courseId: 'course-1',
+            },
+            403,
+          );
+        }
+        if (p.endsWith('/courses/start-stream')) {
+          startStreamCalled = true;
+          return json({ message: 'Purchase course to access class' }, 403);
+        }
+        return json({ success: true });
+      });
+
+      await page.goto(`${baseUrl}/courses/courses-placeholder`);
+      await page.goto(`${baseUrl}/courses/class/6aaac7d919bf358f46d4d8c7`, {
+        waitUntil: 'domcontentloaded',
+      });
+
+      await page.waitForSelector('h2:has-text("Course Access On Hold")', {
+        timeout: 15000,
+      });
+
+      const bodyText = await page.locator('body').innerText();
+      assert.match(bodyText, /Installment #2 overdue/);
+      assert.ok(page.url().includes('/courses/class/6aaac7d919bf358f46d4d8c7'));
+      assert.equal(startStreamCalled, false);
+    } finally {
+      if (browser) await browser.close();
+      await server.close();
+    }
+  });
+
   it('buildClassLoadError classifies 401, auth cancellations, and generic cancellations cleanly', () => {
     const unauthorized = buildClassLoadError({
       response: { status: 401, data: { message: 'Device session expired' } },

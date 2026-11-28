@@ -18,7 +18,7 @@ import OptimizedImage from "../../components/ui/OptimizedImage";
 import api from "../../services/api";
 import { useImagePreloader } from "../../hooks/useImagePreloader";
 import { normalizeCurriculum } from "../../utils/courseCurriculum";
-import { getUploadUrl, getCourseAccessHoldInfo } from "../../utils/courseUi";
+import { getUploadUrl, getCourseAccessHoldInfo, buildCourseViewError } from "../../utils/courseUi";
 
 function CourseChapters() {
   const { courseId } = useParams();
@@ -36,30 +36,20 @@ function CourseChapters() {
       try {
         setLoading(true);
         setErrorState(null);
+        setData(null);
         const res = await api.get(`/courses/${courseId}/chapters`);
         if (mounted) setData(res.data);
       } catch (error) {
         console.error("Failed to load chapters:", error);
         if (mounted) {
-          const status = error?.response?.status;
-          const resData = error?.response?.data || {};
-          setErrorState({
-            status,
-            feeBlocked: Boolean(resData.feeBlocked),
-            accessReason: resData.accessReason || null,
-            accessStatus: resData.accessStatus || null,
-            feeDeadline: resData.feeDeadline || null,
-            enrollmentEndDate: resData.enrollmentEndDate || null,
-            isExpired: Boolean(resData.isExpired),
-            message:
-              resData.accessReason ||
-              resData.message ||
-              (status === 404
-                ? "This course syllabus could not be found."
-                : status === 403
-                  ? "Course enrollment or fee settlement is required to view this syllabus."
-                  : "Unable to load course syllabus right now."),
+          const parsed = buildCourseViewError(error, {
+            fallbackMessage: "Unable to load course syllabus right now.",
+            notFoundMessage: "This course syllabus could not be found.",
+            forbiddenMessage: "Course enrollment or fee settlement is required to view this syllabus.",
           });
+          if (!parsed.isCancelled) {
+            setErrorState(parsed);
+          }
         }
       } finally {
         if (mounted) setLoading(false);
@@ -121,45 +111,60 @@ function CourseChapters() {
   }
 
   if (!data || !data.course) {
-    const isForbidden = errorState?.status === 403;
-    const isNotFound = errorState?.status === 404;
+    const isForbidden = errorState?.isAccessDenied || errorState?.status === 403;
+    const isNotFound = errorState?.isNotFound || errorState?.status === 404;
+    const isAuthError = Boolean(errorState?.isAuthError || errorState?.status === 401);
     const errorHoldInfo =
       isForbidden && (errorState?.feeBlocked || errorState?.isExpired)
         ? getCourseAccessHoldInfo(errorState)
         : null;
     return (
-      <div className="flex min-h-[60vh] flex-col items-center justify-center text-center max-w-md mx-auto space-y-4">
-        <div className="w-12 h-12 rounded-2xl bg-surface-elevated border border-border flex items-center justify-center text-warning">
-          <Lock className="w-5 h-5" />
-        </div>
-        <h2 className="font-heading font-bold text-lg text-text-primary">
-          {isForbidden
-            ? errorHoldInfo
-              ? errorHoldInfo.title
-              : "Enrollment Required"
-            : isNotFound
-              ? "Course Not Found"
-              : "Unable to Load Syllabus"}
-        </h2>
-        <p className="text-text-muted text-sm font-medium break-words">
-          {errorHoldInfo
-            ? errorHoldInfo.reason
-            : errorState?.message || "Unable to load course syllabus right now."}
-        </p>
-        {errorHoldInfo?.dateNote && (
-          <p className="text-xs font-mono text-text-muted">
-            {errorHoldInfo.dateNote}
-          </p>
+      <div className="flex min-h-[60vh] flex-col items-center justify-center text-center max-w-lg mx-auto space-y-4">
+        {errorHoldInfo ? (
+          <div className="w-full text-left">
+            <CourseHoldNotice source={errorState} variant="banner" />
+          </div>
+        ) : (
+          <>
+            <div className="w-12 h-12 rounded-2xl bg-surface-elevated border border-border flex items-center justify-center text-warning">
+              <Lock className="w-5 h-5" />
+            </div>
+            <h2 className="font-heading font-bold text-lg text-text-primary">
+              {isAuthError
+                ? "Session Expired"
+                : isForbidden
+                  ? "Enrollment Required"
+                  : isNotFound
+                    ? "Course Not Found"
+                    : errorState?.isRateLimited
+                      ? "Too Many Requests"
+                      : "Unable to Load Syllabus"}
+            </h2>
+            <p className="text-text-muted text-sm font-medium break-words">
+              {errorState?.message || "Unable to load course syllabus right now."}
+            </p>
+          </>
         )}
         <div className="flex items-center gap-3">
-          {!isForbidden && !isNotFound && (
+          {isAuthError ? (
             <button
               type="button"
-              onClick={() => setReloadNonce((n) => n + 1)}
+              onClick={() => navigate("/login")}
               className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-brand-mint text-bg-base text-xs font-bold uppercase tracking-wider hover:bg-brand-mint/90 transition-all cursor-pointer min-h-[44px]"
             >
-              Try Again
+              Sign In
             </button>
+          ) : (
+            !isForbidden &&
+            !isNotFound && (
+              <button
+                type="button"
+                onClick={() => setReloadNonce((n) => n + 1)}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-brand-mint text-bg-base text-xs font-bold uppercase tracking-wider hover:bg-brand-mint/90 transition-all cursor-pointer min-h-[44px]"
+              >
+                Try Again
+              </button>
+            )
           )}
           <button
             type="button"

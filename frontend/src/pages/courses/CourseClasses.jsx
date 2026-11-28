@@ -18,6 +18,7 @@ import {
   formatDuration,
   parseDurationToSeconds,
   getCourseAccessHoldInfo,
+  buildCourseViewError,
 } from "../../utils/courseUi";
 
 function CourseClasses() {
@@ -36,6 +37,7 @@ function CourseClasses() {
       try {
         setLoading(true);
         setErrorState(null);
+        setData(null);
         const res = await api.get(
           `/courses/${courseId}/chapters/${chapterCode}/classes`
         );
@@ -43,25 +45,14 @@ function CourseClasses() {
       } catch (error) {
         console.error("Failed to load chapter classes:", error);
         if (mounted) {
-          const status = error?.response?.status;
-          const resData = error?.response?.data || {};
-          setErrorState({
-            status,
-            feeBlocked: Boolean(resData.feeBlocked),
-            accessReason: resData.accessReason || null,
-            accessStatus: resData.accessStatus || null,
-            feeDeadline: resData.feeDeadline || null,
-            enrollmentEndDate: resData.enrollmentEndDate || null,
-            isExpired: Boolean(resData.isExpired),
-            message:
-              resData.accessReason ||
-              resData.message ||
-              (status === 404
-                ? "This chapter or course could not be found."
-                : status === 403
-                  ? "Course enrollment or fee settlement is required to access this chapter."
-                  : "Unable to load chapter lessons right now."),
+          const parsed = buildCourseViewError(error, {
+            fallbackMessage: "Unable to load chapter lessons right now.",
+            notFoundMessage: "This chapter or course could not be found.",
+            forbiddenMessage: "Course enrollment or fee settlement is required to access this chapter.",
           });
+          if (!parsed.isCancelled) {
+            setErrorState(parsed);
+          }
         }
       } finally {
         if (mounted) setLoading(false);
@@ -148,43 +139,60 @@ function CourseClasses() {
   }
 
   if (!data || !data.chapter) {
-    const isForbidden = errorState?.status === 403;
-    const isNotFound = errorState?.status === 404;
+    const isForbidden = errorState?.isAccessDenied || errorState?.status === 403;
+    const isNotFound = errorState?.isNotFound || errorState?.status === 404;
+    const isAuthError = Boolean(errorState?.isAuthError || errorState?.status === 401);
     const holdInfo =
       isForbidden && (errorState?.feeBlocked || errorState?.isExpired)
         ? getCourseAccessHoldInfo(errorState)
         : null;
     return (
-      <div className="flex min-h-[60vh] flex-col items-center justify-center text-center max-w-md mx-auto space-y-4">
-        <div className="w-12 h-12 rounded-2xl bg-surface-elevated border border-border flex items-center justify-center text-warning">
-          <Lock className="w-5 h-5" />
-        </div>
-        <h2 className="font-heading font-bold text-lg text-text-primary">
-          {isForbidden
-            ? holdInfo
-              ? holdInfo.title
-              : "Enrollment Required"
-            : isNotFound
-              ? "Chapter Not Found"
-              : "Unable to Load Lessons"}
-        </h2>
-        <p className="text-text-muted text-sm font-medium break-words">
-          {holdInfo
-            ? holdInfo.reason
-            : errorState?.message || "Unable to load chapter lessons right now."}
-        </p>
-        {holdInfo?.dateNote && (
-          <p className="text-xs font-mono text-text-muted">{holdInfo.dateNote}</p>
+      <div className="flex min-h-[60vh] flex-col items-center justify-center text-center max-w-lg mx-auto space-y-4">
+        {holdInfo ? (
+          <div className="w-full text-left">
+            <CourseHoldNotice source={errorState} variant="banner" />
+          </div>
+        ) : (
+          <>
+            <div className="w-12 h-12 rounded-2xl bg-surface-elevated border border-border flex items-center justify-center text-warning">
+              <Lock className="w-5 h-5" />
+            </div>
+            <h2 className="font-heading font-bold text-lg text-text-primary">
+              {isAuthError
+                ? "Session Expired"
+                : isForbidden
+                  ? "Enrollment Required"
+                  : isNotFound
+                    ? "Chapter Not Found"
+                    : errorState?.isRateLimited
+                      ? "Too Many Requests"
+                      : "Unable to Load Lessons"}
+            </h2>
+            <p className="text-text-muted text-sm font-medium break-words">
+              {errorState?.message || "Unable to load chapter lessons right now."}
+            </p>
+          </>
         )}
         <div className="flex items-center gap-3">
-          {!isForbidden && !isNotFound && (
+          {isAuthError ? (
             <button
               type="button"
-              onClick={() => setReloadNonce((n) => n + 1)}
+              onClick={() => navigate("/login")}
               className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-brand-mint text-bg-base text-xs font-bold uppercase tracking-wider hover:bg-brand-mint/90 transition-all cursor-pointer min-h-[44px]"
             >
-              Try Again
+              Sign In
             </button>
+          ) : (
+            !isForbidden &&
+            !isNotFound && (
+              <button
+                type="button"
+                onClick={() => setReloadNonce((n) => n + 1)}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-brand-mint text-bg-base text-xs font-bold uppercase tracking-wider hover:bg-brand-mint/90 transition-all cursor-pointer min-h-[44px]"
+              >
+                Try Again
+              </button>
+            )
           )}
           <button
             type="button"

@@ -12,7 +12,7 @@ import {
 
 const tabs = [
   { key: "all", label: "All Courses", icon: BookOpen },
-  { key: "Recording", label: "Recorded Classes", icon: Play },
+  { key: "recording", label: "Recorded Classes", icon: Play },
   { key: "online", label: "Online Classes", icon: Video },
   { key: "my", label: "My Courses", icon: BookOpen },
 ];

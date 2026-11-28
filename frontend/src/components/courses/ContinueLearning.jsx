@@ -214,14 +214,12 @@ const ContinueLearning = memo(function ContinueLearning({ course }) {
 
           {/* ── Brand Yellow Primary CTA ── */}
           <div className="w-full md:w-auto shrink-0 pt-2 md:pt-0">
-            <button
-              type="button"
-              tabIndex={-1}
+            <span
               className="w-full md:w-auto inline-flex items-center justify-center gap-3 px-6 py-3.5 rounded-2xl bg-brand-yellow text-brand-navy font-heading font-extrabold text-xs uppercase tracking-wider shadow-lg hover:bg-brand-yellow/90 group-hover:shadow-[0_0_24px_rgba(246,237,74,0.3)] transition-all cursor-pointer select-none active:scale-[0.98] min-h-[44px]"
             >
               <span>{isCompleted ? "REVIEW COURSE" : "CONTINUE LEARNING"}</span>
               <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
-            </button>
+            </span>
           </div>
         </div>
       </div>

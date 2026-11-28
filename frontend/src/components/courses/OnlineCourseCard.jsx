@@ -57,7 +57,10 @@ const OnlineCourseCard = memo(function OnlineCourseCard({ course, compact = fals
 
   const imageUrl = getUploadUrl(course.coverImage) || course.coverImage || "";
 
-  const handleCardClick = () => navigate(`/courses/${course._id}/chapters`);
+  const handleCardClick = (e) => {
+    if (e?.target?.closest?.("button, a")) return;
+    navigate(`/courses/${course._id}/chapters`);
+  };
 
   const easePremium = [0.16, 1, 0.3, 1];
 
@@ -70,14 +73,6 @@ const OnlineCourseCard = memo(function OnlineCourseCard({ course, compact = fals
         onMouseMove={onMouseMove}
         onMouseLeave={onMouseLeave}
         onClick={handleCardClick}
-        tabIndex={0}
-        role="button"
-        onKeyDown={(e) => {
-          if (e.key === "Enter" || e.key === " ") {
-            e.preventDefault();
-            handleCardClick();
-          }
-        }}
         aria-label={`Online cohort: ${course.name}`}
         className="carousel-card group relative flex flex-col overflow-hidden rounded-2xl border border-border hover:border-brand-yellow/40 bg-surface-card cursor-pointer w-full h-full transition-all duration-300 shadow-xs hover:-translate-y-1 hover:shadow-lg focus-ring select-none"
       >

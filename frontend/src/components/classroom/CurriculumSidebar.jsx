@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   CheckCircle2,
@@ -34,20 +34,30 @@ export function CurriculumContent({
   const courseTitle = curriculum?.course?.name || 'Course Curriculum';
 
   const [openChapters, setOpenChapters] = useState({});
+  const lastAutoExpandKeyRef = useRef('');
 
-  // Auto-expand active chapter on mount or when active chapter changes
+  // Auto-expand active chapter only when the active lesson/chapter or initial chapter list changes
   useEffect(() => {
+    if (resolvedChapters.length === 0) return;
+
+    const activeKey = `${currentChapterCode || ''}::${currentClassId || ''}`;
+    if (lastAutoExpandKeyRef.current === activeKey) {
+      return;
+    }
+
     if (currentChapterCode) {
+      lastAutoExpandKeyRef.current = activeKey;
       setOpenChapters((prev) => ({
         ...prev,
         [currentChapterCode]: true,
       }));
-    } else if (resolvedChapters.length > 0) {
+    } else {
       const activeCh = resolvedChapters.find(
         (ch) => (ch.classes || ch.lessons || []).some((c) => String(c._id || c.id) === String(currentClassId))
       );
       const codeToOpen = activeCh ? (activeCh.uniqueCode || activeCh._id) : (resolvedChapters[0].uniqueCode || resolvedChapters[0]._id);
       if (codeToOpen) {
+        lastAutoExpandKeyRef.current = activeKey;
         setOpenChapters((prev) => ({ ...prev, [codeToOpen]: true }));
       }
     }

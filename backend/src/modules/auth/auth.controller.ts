@@ -80,6 +80,8 @@ export class AuthController {
       sameSite = 'strict';
     } else if (rawSameSite === 'lax') {
       sameSite = 'lax';
+    } else if (isProduction && process.env.COOKIE_CROSS_SITE === 'true') {
+      sameSite = 'none';
     } else if (isHttps && req) {
       const originHeader = this.getHeaderValue(req, 'origin') || '';
       const hostHeader = (this.getHeaderValue(req, 'host') || '').toLowerCase();
@@ -93,8 +95,6 @@ export class AuthController {
       } catch {
         // Keep safer default 'lax' on malformed origin
       }
-    } else if (isProduction && process.env.COOKIE_CROSS_SITE === 'true') {
-      sameSite = 'none';
     }
 
     return {
@@ -138,6 +138,7 @@ export class AuthController {
   private clearAuthCookies(res: Response, req?: Request) {
     const cookieOptions = this.getAuthCookieOptions(req);
     res.clearCookie('token', cookieOptions);
+    res.clearCookie('accessToken', cookieOptions);
     res.clearCookie('refreshToken', cookieOptions);
   }
 

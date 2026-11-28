@@ -9,6 +9,16 @@ import {
 import { Request, Response } from 'express';
 import { v4 as uuidv4 } from 'uuid';
 
+const PRESERVED_HTTP_ERROR_FIELDS = [
+  'feeBlocked',
+  'accessReason',
+  'accessStatus',
+  'feeDeadline',
+  'enrollmentEndDate',
+  'isExpired',
+  'courseId',
+] as const;
+
 @Catch()
 export class GlobalExceptionFilter implements ExceptionFilter {
   private readonly logger = new Logger(GlobalExceptionFilter.name);
@@ -41,6 +51,7 @@ export class GlobalExceptionFilter implements ExceptionFilter {
 
     let code = 'INTERNAL_SERVER_ERROR';
     let message = 'Something went wrong on our end. Please try again later.';
+    const preservedMetadata: Record<string, unknown> = {};
 
     if (isCastError) {
       // Mongoose/BSON invalid ID — client sent a malformed identifier
@@ -68,6 +79,14 @@ export class GlobalExceptionFilter implements ExceptionFilter {
       }
       code = responseBody?.code || responseBody?.error || 'HTTP_EXCEPTION';
 
+      if (status < 500 && responseBody && typeof responseBody === 'object') {
+        for (const field of PRESERVED_HTTP_ERROR_FIELDS) {
+          if (responseBody[field] !== undefined) {
+            preservedMetadata[field] = responseBody[field];
+          }
+        }
+      }
+
       // Keep it somewhat generic if it's a 500
       if (status >= 500) {
         message =
@@ -89,6 +108,7 @@ export class GlobalExceptionFilter implements ExceptionFilter {
       success: false,
       code,
       message,
+      ...preservedMetadata,
       correlationId,
       timestamp: new Date().toISOString(),
       path: sanitizedUrl,

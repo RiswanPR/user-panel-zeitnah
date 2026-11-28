@@ -4,25 +4,32 @@ import {
   SPEED_PRESETS,
   DEFAULT_SPEED,
   normalizeToSeconds,
+  fromMilliseconds,
   toMilliseconds,
   calculateSeekTarget,
   isPlaybackCompleted,
   sanitizePlaybackSpeed,
+  calculatePlaybackProgress,
+  validateBookmark,
+  sortNotes,
 } from './playerUnits.js';
 
 describe('Zeitnah Premium Player — Phase 1 Core Unit Tests', () => {
   describe('1. Time Unit Normalization & Precision', () => {
-    it('accurately normalizes millisecond callbacks to seconds (15,000ms -> 15s)', () => {
-      const positionMs = 15000;
-      const seconds = normalizeToSeconds(positionMs);
-      assert.equal(seconds, 15);
-      assert.notEqual(seconds, 15000, 'Must not treat 15,000ms as 15,000 seconds');
+    it('converts explicit millisecond callbacks via fromMilliseconds (15,000ms -> 15s)', () => {
+      assert.equal(fromMilliseconds(15000), 15);
+      assert.equal(fromMilliseconds(0), 0);
+      assert.equal(fromMilliseconds(-100), 0);
+      assert.equal(fromMilliseconds('invalid'), 0);
     });
 
-    it('preserves seconds when value is already in seconds (< 1000)', () => {
+    it('preserves seconds verbatim including long lessons >= 1000s (1200s, 7200s)', () => {
       assert.equal(normalizeToSeconds(42), 42);
       assert.equal(normalizeToSeconds(0), 0);
       assert.equal(normalizeToSeconds(125.5), 125.5);
+      assert.equal(normalizeToSeconds(1000), 1000);
+      assert.equal(normalizeToSeconds(1200), 1200);
+      assert.equal(normalizeToSeconds(7200), 7200);
     });
 
     it('safely handles invalid, NaN, and negative inputs', () => {
@@ -346,6 +353,67 @@ describe('Zeitnah Premium Player — Phase 1 Core Unit Tests', () => {
       });
 
       assert.equal(result.isLegitimateCompletion, true);
+    });
+
+    it('tracks long lessons >= 1000s (1200s and 7200s) without premature completion or seek jumps at 1000s', () => {
+      const now = Date.now();
+
+      // 20-minute (1200s) lesson at t = 0.25s must NOT trigger premature completion
+      const start1200 = calculatePlaybackProgress({
+        currentTime: 0.25,
+        previousCurrentTime: 0,
+        durationSeconds: 1200,
+        sessionElapsed: 0,
+        lastTickTime: now - 250,
+        now,
+        maxCoveredSeconds: 0,
+      });
+      assert.equal(start1200.isLegitimateCompletion, false);
+
+      // 2-hour (7200s) lesson at t = 1s must NOT trigger premature completion
+      const start7200 = calculatePlaybackProgress({
+        currentTime: 1,
+        previousCurrentTime: 0,
+        durationSeconds: 7200,
+        sessionElapsed: 1,
+        lastTickTime: now - 1000,
+        now,
+        maxCoveredSeconds: 0,
+      });
+      assert.equal(start7200.isLegitimateCompletion, false);
+
+      // Crossing 1000s boundary (999.5s -> 1000.5s) must accumulate seamlessly without isSeekJump
+      const across1000 = calculatePlaybackProgress({
+        currentTime: 1000.5,
+        previousCurrentTime: 999.5,
+        durationSeconds: 7200,
+        sessionElapsed: 500,
+        lastTickTime: now - 1000,
+        now,
+        maxCoveredSeconds: 999.5,
+      });
+      assert.equal(across1000.isSeekJump, false);
+      assert.equal(across1000.maxCoveredSeconds, 1000.5);
+      assert.equal(across1000.sessionElapsed, 501);
+      assert.equal(across1000.isLegitimateCompletion, false);
+
+      // Bookmarks & notes past 16:40 (1000s) stay accurate in seconds
+      const bm = validateBookmark({
+        timestampSeconds: 1200,
+        existingBookmarks: [],
+        durationSeconds: 7200,
+      });
+      assert.equal(bm.isValid, true);
+      assert.equal(bm.sanitizedTimestamp, 1200);
+
+      const notes = sortNotes([
+        { id: 'late', timestampSeconds: 7150, createdAt: 2 },
+        { id: 'mid', timestampSeconds: 1200, createdAt: 1 },
+      ]);
+      assert.deepEqual(
+        notes.map((n) => n.id),
+        ['mid', 'late'],
+      );
     });
   });
 });

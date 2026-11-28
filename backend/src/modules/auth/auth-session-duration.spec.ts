@@ -323,12 +323,21 @@ describe('Auth Session Duration & 90-Day Policy Tests', () => {
       const diff = new Date(result.sessionExpiresAt).getTime() - Date.now();
       expect(diff).toBeGreaterThan(NINETY_DAYS_MS - 5000);
 
-      // Verify update in DB stores previousRefreshToken and new 90-day expiry
+      // Verify update in DB stores previousRefreshToken, tokenRotatedAt and new 90-day expiry with CAS filter
       expect(userModel.updateOne).toHaveBeenCalledWith(
-        { _id: mockUser._id, 'devices.deviceId': 'dev_persistent_1' },
+        {
+          _id: mockUser._id,
+          devices: {
+            $elemMatch: {
+              deviceId: 'dev_persistent_1',
+              refreshToken: hashedCurrentToken,
+            },
+          },
+        },
         expect.objectContaining({
           $set: expect.objectContaining({
             'devices.$.previousRefreshToken': hashedCurrentToken,
+            'devices.$.tokenRotatedAt': expect.any(Date),
             'devices.$.refreshTokenExpiry': expect.any(Date),
           }),
         }),
@@ -349,7 +358,8 @@ describe('Auth Session Duration & 90-Day Policy Tests', () => {
             deviceId: 'dev_persistent_1',
             refreshToken: newHashedToken,
             previousRefreshToken: hashedPrevToken,
-            // Last seen 5 seconds ago (within 15s grace period):
+            // Rotated 5 seconds ago (within 15s grace period):
+            tokenRotatedAt: new Date(Date.now() - 5000),
             lastSeen: new Date(Date.now() - 5000),
             refreshTokenExpiry: new Date(Date.now() + NINETY_DAYS_MS),
           },
@@ -378,6 +388,7 @@ describe('Auth Session Duration & 90-Day Policy Tests', () => {
             refreshToken: newHashedToken,
             previousRefreshToken: hashedPrevToken,
             // Rotated 20 seconds ago (grace period expired!):
+            tokenRotatedAt: new Date(Date.now() - 20000),
             lastSeen: new Date(Date.now() - 20000),
             refreshTokenExpiry: new Date(Date.now() + NINETY_DAYS_MS),
           },

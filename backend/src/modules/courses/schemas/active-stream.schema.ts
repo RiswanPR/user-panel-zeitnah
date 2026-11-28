@@ -62,5 +62,9 @@ export const ActiveStreamSchema = SchemaFactory.createForClass(ActiveStream);
 
 // Compound indexes matching actual query patterns
 ActiveStreamSchema.index({ userId: 1, status: 1 });
+ActiveStreamSchema.index(
+  { userId: 1 },
+  { unique: true, partialFilterExpression: { status: 'ACTIVE' } },
+);
 ActiveStreamSchema.index({ userId: 1, deviceId: 1, status: 1 });
 ActiveStreamSchema.index({ userId: 1, deviceId: 1, classId: 1, status: 1 });

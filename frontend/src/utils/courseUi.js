@@ -41,6 +41,57 @@ export function getUploadUrl(path) {
   return `${uploadBaseUrl}/uploads/${cleaned}`;
 }
 
+/**
+ * Extracts structured HTTP / friendly error details for course & learning views
+ * so 401, 403 holds, 404, 429 rate limits, and network errors surface actionable recovery UI.
+ */
+export function buildCourseViewError(
+  error,
+  {
+    fallbackMessage = "Unable to load content right now. Please check your connection.",
+    notFoundMessage = "The requested resource could not be found.",
+    forbiddenMessage = "Course enrollment or fee settlement is required to access this content.",
+  } = {},
+) {
+  const status = error?.response?.status;
+  const resData = error?.response?.data || {};
+  const isAuthError = status === 401;
+  const isAccessDenied = status === 403;
+  const isNotFound = status === 404;
+  const isRateLimited = status === 429;
+  const isCancelled = Boolean(
+    error?.isCancelled ||
+      error?.name === "CanceledError" ||
+      error?.name === "AbortError" ||
+      error?.code === "ERR_CANCELED",
+  );
+
+  let message = resData.accessReason || resData.message || error?.friendlyMessage;
+  if (!message) {
+    if (isAuthError) message = "Your session has expired. Please sign in again.";
+    else if (isAccessDenied) message = forbiddenMessage;
+    else if (isNotFound) message = notFoundMessage;
+    else if (isRateLimited) message = "You are making too many requests. Please wait a moment and try again.";
+    else message = fallbackMessage;
+  }
+
+  return {
+    status,
+    isAuthError,
+    isAccessDenied,
+    isNotFound,
+    isRateLimited,
+    isCancelled,
+    feeBlocked: Boolean(resData.feeBlocked),
+    accessReason: resData.accessReason || null,
+    accessStatus: resData.accessStatus || null,
+    feeDeadline: resData.feeDeadline || null,
+    enrollmentEndDate: resData.enrollmentEndDate || null,
+    isExpired: Boolean(resData.isExpired),
+    message,
+  };
+}
+
 export function formatDuration(duration) {
   if (!duration) {
     return "Self paced";
@@ -587,9 +638,12 @@ export function mergePendingSaveOptions(existingPending, incomingOptions = {}) {
  */
 export function sanitizeAccessText(value) {
   if (typeof value !== 'string') return '';
-  return value
-    .replace(/<[^>]*>/g, ' ')
-    .replace(/[\u0000-\u001F\u007F]/g, ' ')
+  const noHtml = value.replace(/<[^>]*>/g, ' ');
+  return Array.from(noHtml, (ch) => {
+    const code = ch.charCodeAt(0);
+    return code < 32 || code === 127 ? ' ' : ch;
+  })
+    .join('')
     .replace(/\s+/g, ' ')
     .trim();
 }

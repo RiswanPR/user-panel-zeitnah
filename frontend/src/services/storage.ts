@@ -81,9 +81,25 @@ export const STORAGE_KEYS = {
 // Synchronous in-memory cache for ultra-fast access in axios interceptors
 const memoryCache = new Map<string, string>();
 
+/** Resolves API base URL safely across localhost development and production builds. */
+export function getApiBaseUrl(): string {
+  if (typeof import.meta !== 'undefined' && (import.meta as any).env?.VITE_API_BASE_URL) {
+    return (import.meta as any).env.VITE_API_BASE_URL;
+  }
+  if (
+    typeof window !== 'undefined' &&
+    (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
+  ) {
+    return 'http://localhost:3000/api';
+  }
+  return 'https://zeitnahacademy.com/api';
+}
+
 class StorageService {
   private isBrowser: boolean;
   private isNative: boolean;
+  private nativeInitPromise: Promise<void> | null = null;
+  private dirtyKeys = new Set<string>();
 
   constructor() {
     this.isBrowser = typeof window !== 'undefined' && typeof window.localStorage !== 'undefined';
@@ -108,10 +124,16 @@ class StorageService {
           }
         }
 
-        // Cross-tab synchronization: keep memory cache updated when keys change in other tabs
+        // Cross-tab synchronization: keep memory cache updated and propagate logouts across tabs
         window.addEventListener('storage', (event: StorageEvent) => {
           if (!event.key) {
+            const hadSession =
+              memoryCache.has(STORAGE_KEYS.TOKEN) ||
+              memoryCache.has(STORAGE_KEYS.SESSION_EXPIRES_AT);
             memoryCache.clear();
+            if (hadSession) {
+              window.dispatchEvent(new CustomEvent('zeitnah:auth:logout'));
+            }
             return;
           }
           if (!this.isNative && this.isMemoryOnlyAuthKey(event.key)) {
@@ -120,6 +142,9 @@ class StorageService {
           if (event.key === STORAGE_KEYS.SESSION_EXPIRES_AT && event.newValue === null) {
             memoryCache.delete(STORAGE_KEYS.TOKEN);
             memoryCache.delete(STORAGE_KEYS.REFRESH_TOKEN);
+            memoryCache.delete(STORAGE_KEYS.SESSION_EXPIRES_AT);
+            window.dispatchEvent(new CustomEvent('zeitnah:auth:logout'));
+            return;
           }
           if (event.newValue === null) {
             memoryCache.delete(event.key);
@@ -134,16 +159,21 @@ class StorageService {
 
     // Pre-warm memory cache from Native Preferences asynchronously
     if (this.isNative) {
-      this.initNativeCache();
+      this.nativeInitPromise = this.initNativeCache();
     }
+  }
+
+  public ready(): Promise<void> {
+    return this.nativeInitPromise || Promise.resolve();
   }
 
   private async initNativeCache(): Promise<void> {
     try {
       const { keys } = await Preferences.keys();
       for (const key of keys) {
+        if (this.dirtyKeys.has(key)) continue;
         const { value } = await Preferences.get({ key });
-        if (value !== null) {
+        if (value !== null && !this.dirtyKeys.has(key)) {
           memoryCache.set(key, value);
         }
       }
@@ -180,6 +210,7 @@ class StorageService {
   }
 
   public setItem(key: string, value: string): void {
+    this.dirtyKeys.add(key);
     memoryCache.set(key, value);
     if (!this.isNative && this.isMemoryOnlyAuthKey(key)) {
       if (this.isBrowser) {
@@ -206,6 +237,7 @@ class StorageService {
   }
 
   public removeItem(key: string): void {
+    this.dirtyKeys.add(key);
     memoryCache.delete(key);
     if (this.isBrowser) {
       try {
@@ -275,6 +307,7 @@ class StorageService {
       return;
     }
 
+    this.dirtyKeys.add(STORAGE_KEYS.REFRESH_TOKEN);
     memoryCache.set(STORAGE_KEYS.REFRESH_TOKEN, token);
     Preferences.set({ key: STORAGE_KEYS.REFRESH_TOKEN, value: token }).catch((e) => {
       console.warn(`[StorageService] Failed to set ${STORAGE_KEYS.REFRESH_TOKEN} in Preferences:`, e);
@@ -330,6 +363,9 @@ class StorageService {
    * and mobile WebView lifecycles.
    */
   public async getDeviceId(): Promise<string> {
+    if (this.isNative) {
+      await this.ready();
+    }
     let deviceId = this.getItem(STORAGE_KEYS.DEVICE_ID);
     if (deviceId && deviceId.trim()) {
       return deviceId.trim();

@@ -2,7 +2,21 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import api from '../services/api';
 
 const cache = new Map();
+// Maps url -> { promise, controller, subscribers: Set<symbol> }
 const pendingRequests = new Map();
+
+if (typeof window !== 'undefined') {
+  const clearAllCachedResponses = () => {
+    cache.clear();
+  };
+  window.addEventListener('zeitnah:auth:logout', clearAllCachedResponses);
+  window.addEventListener('zeitnah:auth:login', clearAllCachedResponses);
+  window.addEventListener('storage', (event) => {
+    if (!event?.key || (event.key === 'sessionExpiresAt' && event.newValue === null)) {
+      cache.clear();
+    }
+  });
+}
 
 /**
  * Generic data-fetching hook with caching, dedup, retry, and stale-while-revalidate.
@@ -42,17 +56,45 @@ export function useApi(url, {
   const fetchData = useCallback(async (showLoading = true) => {
     if (!url) return;
 
-    // Dedup: reuse pending request
+    // Cancel only this subscriber's previous subscription
+    abortRef.current?.abort();
+    const subscriberController = new AbortController();
+    abortRef.current = subscriberController;
+    const subscriberId = Symbol('useApiSubscriber');
+
+    // Dedup: reuse pending shared request while keeping subscriber abort isolation
     if (pendingRequests.has(url)) {
+      const pending = pendingRequests.get(url);
+      pending.subscribers.add(subscriberId);
+      subscriberController.signal.addEventListener(
+        'abort',
+        () => {
+          pending.subscribers.delete(subscriberId);
+          if (pending.subscribers.size === 0) {
+            pending.controller.abort();
+          }
+        },
+        { once: true },
+      );
+
+      if (showLoading) setLoading(true);
       try {
-        const result = await pendingRequests.get(url);
-        if (mountedRef.current) {
+        const result = await pending.promise;
+        if (mountedRef.current && !subscriberController.signal.aborted) {
           setData(result);
           setError(null);
           setLoading(false);
           onSuccess?.(result);
         }
       } catch (err) {
+        if (
+          err?.isCancelled ||
+          err?.name === 'CanceledError' ||
+          err?.name === 'AbortError' ||
+          subscriberController.signal.aborted
+        ) {
+          return;
+        }
         if (mountedRef.current) {
           setError(err);
           setLoading(false);
@@ -63,15 +105,24 @@ export function useApi(url, {
     }
 
     if (showLoading) setLoading(true);
-    abortRef.current?.abort();
-    const controller = new AbortController();
-    abortRef.current = controller;
+    const sharedController = new AbortController();
+    const subscribers = new Set([subscriberId]);
+    subscriberController.signal.addEventListener(
+      'abort',
+      () => {
+        subscribers.delete(subscriberId);
+        if (subscribers.size === 0) {
+          sharedController.abort();
+        }
+      },
+      { once: true },
+    );
 
     const request = (async () => {
       let lastError = null;
       for (let attempt = 0; attempt <= retries; attempt++) {
         try {
-          const res = await api.get(url, { signal: controller.signal });
+          const res = await api.get(url, { signal: sharedController.signal });
           const result = res.data;
 
           // Cache it
@@ -82,9 +133,16 @@ export function useApi(url, {
           return result;
         } catch (err) {
           lastError = err;
-          if (err.name === 'CanceledError' || err.name === 'AbortError') throw err;
+          if (
+            err?.isCancelled ||
+            err?.name === 'CanceledError' ||
+            err?.name === 'AbortError' ||
+            sharedController.signal.aborted
+          ) {
+            throw err;
+          }
           // Only retry on 5xx
-          if (err.response?.status < 500 || attempt === retries) throw err;
+          if (!err?.response || err.response?.status < 500 || attempt === retries) throw err;
           // Exponential backoff
           await new Promise(r => setTimeout(r, Math.pow(2, attempt) * 500));
         }
@@ -92,24 +150,33 @@ export function useApi(url, {
       throw lastError;
     })();
 
-    pendingRequests.set(url, request);
+    pendingRequests.set(url, { promise: request, controller: sharedController, subscribers });
 
     try {
       const result = await request;
-      if (mountedRef.current) {
+      if (mountedRef.current && !subscriberController.signal.aborted) {
         setData(result);
         setError(null);
         onSuccess?.(result);
       }
     } catch (err) {
-      if (err.name === 'CanceledError' || err.name === 'AbortError') return;
+      if (
+        err?.isCancelled ||
+        err?.name === 'CanceledError' ||
+        err?.name === 'AbortError' ||
+        subscriberController.signal.aborted
+      ) {
+        return;
+      }
       if (mountedRef.current) {
         setError(err);
         onError?.(err);
       }
     } finally {
       pendingRequests.delete(url);
-      if (mountedRef.current) setLoading(false);
+      if (mountedRef.current && !subscriberController.signal.aborted) {
+        setLoading(false);
+      }
     }
   }, [url, cacheTTL, retries, onSuccess, onError]);
 

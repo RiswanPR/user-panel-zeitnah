@@ -21,7 +21,7 @@ import {
   Info,
   ListOrdered,
 } from 'lucide-react';
-import { formatDuration, getUploadUrl } from '../../utils/courseUi';
+import { formatDuration, getUploadUrl, parseDurationToSeconds } from '../../utils/courseUi';
 import {
   formatTimestamp,
   sanitizeChapters,
@@ -50,7 +50,10 @@ export default function LessonTabs({
 
   const classId = currentClass._id || currentClass.id;
   const userId = user?.userId || user?._id || user?.id || 'guest';
-  const durationSeconds = normalizeToSeconds(currentClass?.duration || classProgress?.durationSeconds || 0);
+  const durationSeconds = Math.max(
+    parseDurationToSeconds(currentClass?.duration),
+    normalizeToSeconds(classProgress?.durationSeconds || 0)
+  );
 
   // ══════════════════════════════════════════════════════════
   // CHAPTERS TAB DATA (Real timestamped chapters only)
@@ -136,6 +139,15 @@ export default function LessonTabs({
   const [newNoteTimestamp, setNewNoteTimestamp] = useState(null);
   const [editingNoteId, setEditingNoteId] = useState(null);
   const [editingNoteText, setEditingNoteText] = useState('');
+
+  // Clear unsaved bookmark/note drafts when switching lessons
+  useEffect(() => {
+    setBookmarkLabel('');
+    setNewNoteText('');
+    setNewNoteTimestamp(null);
+    setEditingNoteId(null);
+    setEditingNoteText('');
+  }, [classId]);
 
   // Load and auto-migrate legacy plain-text notes
   useEffect(() => {
@@ -868,25 +880,33 @@ export default function LessonTabs({
 
                       {/* Action buttons */}
                       <div className="flex items-center gap-2 shrink-0 self-end sm:self-auto">
-                        <button
-                          type="button"
-                          onClick={() => onPreviewResource && onPreviewResource(exercise)}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[44px] rounded-lg border border-border bg-surface-elevated hover:bg-surface-elevated/80 text-text-secondary hover:text-text-primary text-xs font-semibold transition-all cursor-pointer focus-ring"
-                        >
-                          <Eye className="w-3.5 h-3.5 text-brand-mint" />
-                          <span>Preview</span>
-                        </button>
+                        {fileUrl ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => onPreviewResource && onPreviewResource(exercise)}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[44px] rounded-lg border border-border bg-surface-elevated hover:bg-surface-elevated/80 text-text-secondary hover:text-text-primary text-xs font-semibold transition-all cursor-pointer focus-ring"
+                            >
+                              <Eye className="w-3.5 h-3.5 text-brand-mint" />
+                              <span>Preview</span>
+                            </button>
 
-                        <a
-                          href={fileUrl}
-                          download
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[44px] rounded-lg bg-brand-mint text-brand-navy hover:bg-brand-mint/90 text-xs font-bold uppercase tracking-wider transition-all focus-ring"
-                        >
-                          <Download className="w-3.5 h-3.5" />
-                          <span>Download</span>
-                        </a>
+                            <a
+                              href={fileUrl}
+                              download
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[44px] rounded-lg bg-brand-mint text-brand-navy hover:bg-brand-mint/90 text-xs font-bold uppercase tracking-wider transition-all focus-ring"
+                            >
+                              <Download className="w-3.5 h-3.5" />
+                              <span>Download</span>
+                            </a>
+                          </>
+                        ) : (
+                          <span className="px-3 py-1.5 text-[11px] font-mono text-text-muted">
+                            File unavailable
+                          </span>
+                        )}
                       </div>
                     </div>
                   );

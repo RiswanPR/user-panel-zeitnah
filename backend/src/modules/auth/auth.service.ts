@@ -605,16 +605,68 @@ export class AuthService {
     return Date.now() > expiryTime;
   }
 
-  private removeExpiredSessions(user: UserDocument): boolean {
+  private removeExpiredSessions(user: UserDocument): string[] {
     if (!Array.isArray(user.devices)) {
       user.devices = [];
-      return false;
+      return [];
     }
-    const initialSessionCount = user.devices.length;
-    user.devices = user.devices.filter(
-      (device) => !this.isSessionExpired(device),
+    const removedIds: string[] = [];
+    user.devices = user.devices.filter((device) => {
+      if (this.isSessionExpired(device)) {
+        if (device?.deviceId) removedIds.push(device.deviceId);
+        return false;
+      }
+      return true;
+    });
+    return removedIds;
+  }
+
+  private async persistDeviceLoginUpdate(
+    userId: any,
+    deviceId: string,
+    isExistingDevice: boolean,
+    devicePayload: UserDevice,
+    removedDeviceIds: string[],
+    extraSetFields: Record<string, any>,
+  ) {
+    const pullIds = Array.from(
+      new Set(removedDeviceIds.filter((id) => Boolean(id) && id !== deviceId)),
     );
-    return user.devices.length !== initialSessionCount;
+    if (pullIds.length > 0) {
+      await this.userModel.updateOne(
+        { _id: userId },
+        { $pull: { devices: { deviceId: { $in: pullIds } } } },
+      );
+    }
+
+    if (isExistingDevice) {
+      await this.userModel.updateOne(
+        { _id: userId, 'devices.deviceId': deviceId },
+        {
+          $set: {
+            ...extraSetFields,
+            'devices.$.refreshToken': devicePayload.refreshToken,
+            'devices.$.previousRefreshToken': null,
+            'devices.$.tokenRotatedAt': null,
+            'devices.$.refreshTokenExpiry': devicePayload.refreshTokenExpiry,
+            'devices.$.lastSeen': devicePayload.lastSeen,
+            'devices.$.ip': devicePayload.ip,
+            'devices.$.location': devicePayload.location,
+            'devices.$.browser': devicePayload.browser,
+            'devices.$.os': devicePayload.os,
+          },
+        },
+      );
+      return;
+    }
+
+    await this.userModel.updateOne(
+      { _id: userId },
+      {
+        $set: extraSetFields,
+        $push: { devices: devicePayload },
+      },
+    );
   }
 
   // ==================================================
@@ -765,8 +817,14 @@ export class AuthService {
     if (!user) {
       throw new UnauthorizedException('User not found');
     }
-    if (user.account_Status?.isBlocked) {
-      throw new UnauthorizedException('Account blocked');
+    if (user.account_Status?.isBlocked || user.account_Status?.isDeleted) {
+      throw new UnauthorizedException('Account restricted');
+    }
+    if (user.account_Status?.isActive === false) {
+      throw new UnauthorizedException('Account inactive');
+    }
+    if (user.account_Status?.isVerified === false) {
+      throw new UnauthorizedException('Account not verified');
     }
 
     // VERIFY OTP WITH ATTEMPT LIMIT
@@ -777,7 +835,7 @@ export class AuthService {
     // =========================
 
     // Clean up expired device sessions first so stale devices never block registration
-    this.removeExpiredSessions(user);
+    const removedDeviceIds = this.removeExpiredSessions(user);
 
     const loginMetadata = this.resolveLoginMetadata(data, ip);
     const requestIp = loginMetadata.ip;
@@ -805,9 +863,13 @@ export class AuthService {
         }
 
         // REMOVE OLD DEVICE
-        user.devices = user.devices.filter(
-          (device) => device.deviceType !== data.deviceType,
-        );
+        user.devices = user.devices.filter((device) => {
+          if (device.deviceType === data.deviceType) {
+            if (device.deviceId) removedDeviceIds.push(device.deviceId);
+            return false;
+          }
+          return true;
+        });
       }
 
       // MAX 2 DEVICES
@@ -834,6 +896,10 @@ export class AuthService {
         refreshToken: null,
 
         refreshTokenExpiry: null,
+
+        previousRefreshToken: null,
+
+        tokenRotatedAt: null,
       });
     }
 
@@ -851,6 +917,8 @@ export class AuthService {
 
     if (device) {
       device.refreshToken = tokens.refreshTokenHash;
+      device.previousRefreshToken = null;
+      device.tokenRotatedAt = null;
       device.refreshTokenExpiry = tokens.refreshTokenExpiry;
       device.lastSeen = new Date();
       device.ip = requestIp;
@@ -859,17 +927,18 @@ export class AuthService {
       device.os = data.os;
     }
 
-    await this.userModel.updateOne(
-      { _id: user._id },
+    await this.persistDeviceLoginUpdate(
+      user._id,
+      data.deviceId,
+      Boolean(existingDevice),
+      device!,
+      removedDeviceIds,
       {
-        $set: {
-          otp: null,
-          otpExpiry: null,
-          otpAttempts: 0,
-          'account_Status.isVerified': true,
-          devices: user.devices,
-          'account_Status.lastSeen': new Date(),
-        },
+        otp: null,
+        otpExpiry: null,
+        otpAttempts: 0,
+        'account_Status.isVerified': true,
+        'account_Status.lastSeen': new Date(),
       },
     );
 
@@ -1023,13 +1092,17 @@ export class AuthService {
       };
     }
 
+    if (user.account_Status?.isBlocked || user.account_Status?.isDeleted) {
+      throw new UnauthorizedException('Account restricted');
+    }
+    if (user.account_Status?.isActive === false) {
+      throw new UnauthorizedException('Account inactive');
+    }
+    if (user.account_Status?.isVerified === false) {
+      throw new UnauthorizedException('Account not verified');
+    }
+
     if (this.isAppReviewAccount(cleanEmail)) {
-      if (user.account_Status?.isBlocked || user.account_Status?.isDeleted) {
-        throw new UnauthorizedException('Account restricted');
-      }
-      if (user.account_Status?.isActive === false) {
-        throw new UnauthorizedException('Account inactive');
-      }
       if (user.role === 'admin' || user.primaryRole === 'ADMIN') {
         this.logAuthEvent('APP_REVIEW_ADMIN_REJECTED', {
           userId: user._id.toString(),
@@ -1213,6 +1286,9 @@ export class AuthService {
     if (user.account_Status?.isActive === false) {
       throw new UnauthorizedException('Account inactive');
     }
+    if (user.account_Status?.isVerified === false) {
+      throw new UnauthorizedException('Account not verified');
+    }
 
     const loginMetadata = this.resolveLoginMetadata(data, ip);
     const requestIp = loginMetadata.ip;
@@ -1271,7 +1347,7 @@ export class AuthService {
     // =========================
 
     // Clean up expired device sessions first so stale devices never block login
-    this.removeExpiredSessions(user);
+    const removedDeviceIds = this.removeExpiredSessions(user);
 
     const knownDevices = [...user.devices];
 
@@ -1308,16 +1384,21 @@ export class AuthService {
         }
 
         // REMOVE OLD DEVICE
-        user.devices = user.devices.filter(
-          (device) => device.deviceType !== data.deviceType,
-        );
+        user.devices = user.devices.filter((device) => {
+          if (device.deviceType === data.deviceType) {
+            if (device.deviceId) removedDeviceIds.push(device.deviceId);
+            return false;
+          }
+          return true;
+        });
       }
 
       // For the dedicated review account, auto-prune oldest device if needed
       // so reviewers are never blocked by a device limit error
       if (isReview) {
         while (user.devices.length >= 2) {
-          user.devices.shift();
+          const popped = user.devices.shift();
+          if (popped?.deviceId) removedDeviceIds.push(popped.deviceId);
         }
       } else if (user.devices.length >= 2) {
         throw new UnauthorizedException('Device limit exceeded');
@@ -1436,6 +1517,10 @@ export class AuthService {
     if (device) {
       device.refreshToken = tokens.refreshTokenHash;
 
+      device.previousRefreshToken = null;
+
+      device.tokenRotatedAt = null;
+
       device.refreshTokenExpiry = tokens.refreshTokenExpiry;
 
       device.lastSeen = new Date();
@@ -1449,21 +1534,22 @@ export class AuthService {
       device.os = data.os;
     }
 
-    // Clear OTP and persist state atomically
+    // Clear OTP and persist state atomically without overwriting concurrent devices
     user.otp = null;
     user.otpExpiry = null;
     user.otpAttempts = 0;
 
-    await this.userModel.updateOne(
-      { _id: user._id },
+    await this.persistDeviceLoginUpdate(
+      user._id,
+      data.deviceId,
+      Boolean(existingDevice),
+      device!,
+      removedDeviceIds,
       {
-        $set: {
-          devices: user.devices,
-          otp: null,
-          otpExpiry: null,
-          otpAttempts: 0,
-          'account_Status.lastSeen': new Date(),
-        },
+        otp: null,
+        otpExpiry: null,
+        otpAttempts: 0,
+        'account_Status.lastSeen': new Date(),
       },
     );
 
@@ -1566,6 +1652,12 @@ export class AuthService {
     if (user.account_Status?.isBlocked || user.account_Status?.isDeleted) {
       throw new UnauthorizedException('Account restricted');
     }
+    if (user.account_Status?.isActive === false) {
+      throw new UnauthorizedException('Account inactive');
+    }
+    if (user.account_Status?.isVerified === false) {
+      throw new UnauthorizedException('Account not verified');
+    }
 
     const device = user.devices?.find(
       (currentDevice) => currentDevice.deviceId === payload.deviceId,
@@ -1599,12 +1691,13 @@ export class AuthService {
       device.refreshToken,
     );
 
+    // Use tokenRotatedAt (never lastSeen) so periodic JwtStrategy lastSeen bumps cannot re-open the grace window
     let isPreviousValid = false;
     if (
       !isCurrentValid &&
       device.previousRefreshToken &&
-      device.lastSeen &&
-      Date.now() - new Date(device.lastSeen).getTime() < 15000
+      device.tokenRotatedAt &&
+      Date.now() - new Date(device.tokenRotatedAt).getTime() < 15000
     ) {
       isPreviousValid = await bcrypt.compare(
         refreshToken,
@@ -1622,23 +1715,38 @@ export class AuthService {
     }
 
     const tokens = await this.generateAuthTokens(user, payload.deviceId);
+    const rotatedAt = new Date();
 
-    // Atomic update targeted only at device token fields & lastSeen
-    await this.userModel.updateOne(
+    // Atomic CAS guard on current refreshToken hash so concurrent rotations cannot overwrite a winner
+    const updateResult: any = await this.userModel.updateOne(
       {
         _id: user._id,
-        'devices.deviceId': payload.deviceId,
+        devices: {
+          $elemMatch: {
+            deviceId: payload.deviceId,
+            refreshToken: device.refreshToken,
+          },
+        },
       },
       {
         $set: {
           'devices.$.previousRefreshToken': device.refreshToken,
+          'devices.$.tokenRotatedAt': rotatedAt,
           'devices.$.refreshToken': tokens.refreshTokenHash,
           'devices.$.refreshTokenExpiry': tokens.refreshTokenExpiry,
-          'devices.$.lastSeen': new Date(),
-          'account_Status.lastSeen': new Date(),
+          'devices.$.lastSeen': rotatedAt,
+          'account_Status.lastSeen': rotatedAt,
         },
       },
     );
+
+    if (updateResult && updateResult.matchedCount === 0) {
+      this.logAuthEvent('REFRESH_TOKEN_CONCURRENT_CONFLICT', {
+        userId: payload.userId,
+        deviceId: payload.deviceId,
+      });
+      throw new UnauthorizedException('Refresh token already rotated');
+    }
 
     await this.auditLogsService.record({
       actor: user._id,
@@ -1703,7 +1811,7 @@ export class AuthService {
 
     const removedExpiredSessions = this.removeExpiredSessions(user);
 
-    if (removedExpiredSessions) {
+    if (removedExpiredSessions.length > 0) {
       await this.userModel.updateOne(
         { _id: user._id },
         { $set: { devices: user.devices } },

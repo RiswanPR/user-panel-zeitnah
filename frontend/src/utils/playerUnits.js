@@ -12,10 +12,10 @@ export const SEEK_DELTA_SECONDS = 10;
 export const COMPLETION_THRESHOLD_SECONDS = 2;
 
 /**
- * Normalizes any timestamp input to integer or float seconds.
- * Explicitly guards against millisecond values (e.g. 15,000ms -> 15s).
+ * Normalizes a seconds-based timestamp input to a non-negative finite number of seconds.
+ * Callers passing millisecond values from native SDKs must convert explicitly via fromMilliseconds().
  *
- * @param {number|unknown} value - Timestamp in seconds or milliseconds
+ * @param {number|unknown} value - Timestamp in seconds
  * @returns {number} Timestamp in seconds (>= 0)
  */
 export function normalizeToSeconds(value) {
@@ -23,12 +23,21 @@ export function normalizeToSeconds(value) {
   if (!Number.isFinite(num) || num < 0) {
     return 0;
   }
-  // If the value is unmistakably in milliseconds (e.g., > 1000 for realistic lesson durations),
-  // convert to seconds.
-  if (num >= 1000) {
-    return Math.round((num / 1000) * 100) / 100;
-  }
   return Math.round(num * 100) / 100;
+}
+
+/**
+ * Converts milliseconds (e.g. native SDK currentTimeMs / durationMs) to seconds.
+ *
+ * @param {number|unknown} ms - Position or duration in milliseconds
+ * @returns {number} Timestamp in seconds (>= 0)
+ */
+export function fromMilliseconds(ms) {
+  const num = Number(ms);
+  if (!Number.isFinite(num) || num <= 0) {
+    return 0;
+  }
+  return Math.round((num / 1000) * 100) / 100;
 }
 
 /**

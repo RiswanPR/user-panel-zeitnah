@@ -1,11 +1,12 @@
 import React, { useState } from "react";
 import html2canvas from "html2canvas";
-import { storage } from "../services/storage";
+import { storage, getApiBaseUrl } from "../services/storage";
 
 export default function ErrorFeedbackModal({ errorData, onClose, onRetry }) {
   const [showFeedback, setShowFeedback] = useState(false);
   const [loading, setLoading] = useState(false);
   const [success, setSuccess] = useState(false);
+  const [submitError, setSubmitError] = useState(null);
   const [formData, setFormData] = useState({
     whatHappened: "",
     whatTryingToDo: "",
@@ -16,6 +17,7 @@ export default function ErrorFeedbackModal({ errorData, onClose, onRetry }) {
   const handleSendReport = async (e) => {
     e.preventDefault();
     setLoading(true);
+    setSubmitError(null);
     try {
       let screenshotDataUrl = "";
       
@@ -45,7 +47,7 @@ export default function ErrorFeedbackModal({ errorData, onClose, onRetry }) {
 
       // Use raw fetch() to bypass axios interceptors entirely.
       // This prevents retry/error-capture cascades when the error report POST itself fails.
-      const baseURL = import.meta.env.VITE_API_BASE_URL || "https://zeitnahacademy.com/api";
+      const baseURL = getApiBaseUrl();
       const token = await storage.getAccessToken();
 
       const res = await fetch(`${baseURL}/error-reports`, {
@@ -65,10 +67,8 @@ export default function ErrorFeedbackModal({ errorData, onClose, onRetry }) {
       setSuccess(true);
     } catch (err) {
       console.error("Failed to send diagnostic report", err);
-      // Don't use alert() — user is already in an error state.
-      // Show inline error feedback instead.
-      setLoading(false);
-      return; // Stay on the form so user can retry
+      setSubmitError(err?.message || "Failed to send report. Please try again.");
+      return;
     } finally {
       setLoading(false);
     }
@@ -193,6 +193,12 @@ export default function ErrorFeedbackModal({ errorData, onClose, onRetry }) {
               </div>
               <span className="text-sm text-text-secondary">Include a screenshot of the current page</span>
             </label>
+
+            {submitError && (
+              <p role="alert" className="text-xs font-medium text-red-400">
+                {submitError}
+              </p>
+            )}
 
             <div className="flex gap-3 mt-4 pt-4 border-t border-border">
               <button 

@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
 import {
   Award,
@@ -11,15 +11,19 @@ import {
   Zap,
   ArrowRight,
   Sparkles,
+  RefreshCw,
+  Lock,
 } from "lucide-react";
 import api from "../../services/api";
 import ProfileNav from "../../components/profile/ProfileNav";
 import EmptyState from "../../components/ui/EmptyState";
+import { buildCourseViewError } from "../../utils/courseUi";
 
-const formatMinutes = (minutes = 0) => {
-  if (minutes < 60) return `${minutes} min`;
-  const hours = Math.floor(minutes / 60);
-  const remaining = minutes % 60;
+const formatMinutes = (minutes) => {
+  const safeMinutes = Math.max(0, Math.round(Number(minutes) || 0));
+  if (safeMinutes < 60) return `${safeMinutes} min`;
+  const hours = Math.floor(safeMinutes / 60);
+  const remaining = safeMinutes % 60;
   return remaining ? `${hours}h ${remaining}m` : `${hours}h`;
 };
 
@@ -48,26 +52,40 @@ function StatCard({ icon: Icon, label, value, delay = 0 }) {
 }
 
 export default function MyLearning() {
+  const navigate = useNavigate();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [errorState, setErrorState] = useState(null);
+  const mountedRef = useRef(true);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setErrorState(null);
+    try {
+      const res = await api.get("/courses/my-learning");
+      if (mountedRef.current) {
+        setData(res.data);
+      }
+    } catch (error) {
+      console.error("Failed to load learning data:", error);
+      const parsed = buildCourseViewError(error, {
+        fallbackMessage: "Unable to load your learning progress right now.",
+      });
+      if (!parsed.isCancelled && mountedRef.current) {
+        setErrorState(parsed);
+      }
+    } finally {
+      if (mountedRef.current) setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    let mounted = true;
-    const load = async () => {
-      try {
-        const res = await api.get("/courses/my-learning");
-        if (mounted) setData(res.data);
-      } catch (error) {
-        console.error("Failed to load learning data:", error);
-      } finally {
-        if (mounted) setLoading(false);
-      }
-    };
-    load();
+    mountedRef.current = true;
+    void load();
     return () => {
-      mounted = false;
+      mountedRef.current = false;
     };
-  }, []);
+  }, [load]);
 
   if (loading) {
     return (
@@ -80,6 +98,58 @@ export default function MyLearning() {
           ))}
         </div>
         <div className="h-64 bg-surface-card rounded-2xl border border-border" />
+      </div>
+    );
+  }
+
+  if (errorState) {
+    return (
+      <div className="space-y-6 sm:space-y-8 max-w-7xl mx-auto">
+        <ProfileNav />
+        <div className="rounded-2xl border border-border bg-surface-card p-8 sm:p-12 text-center max-w-lg mx-auto space-y-5 shadow-lg">
+          <div className="w-12 h-12 rounded-2xl bg-surface-elevated border border-border flex items-center justify-center mx-auto text-brand-mint">
+            {errorState.isAuthError ? <Lock className="w-5 h-5 text-warning" /> : <RefreshCw className="w-5 h-5" />}
+          </div>
+          <div className="space-y-1.5">
+            <h2 className="font-heading font-bold text-lg text-text-primary">
+              {errorState.isAuthError
+                ? "Session Expired"
+                : errorState.isRateLimited
+                  ? "Too Many Requests"
+                  : "Unable to Load Progress"}
+            </h2>
+            <p className="text-xs sm:text-sm text-text-muted leading-relaxed">
+              {errorState.message}
+            </p>
+          </div>
+          <div className="flex items-center justify-center gap-3">
+            {errorState.isAuthError ? (
+              <button
+                type="button"
+                onClick={() => navigate("/login")}
+                className="inline-flex items-center gap-2 px-5 py-2.5 min-h-[44px] rounded-xl bg-brand-mint text-brand-navy text-xs font-bold uppercase tracking-wider hover:bg-brand-mint/90 transition-all cursor-pointer"
+              >
+                Sign In
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={load}
+                className="inline-flex items-center gap-2 px-5 py-2.5 min-h-[44px] rounded-xl bg-brand-mint text-brand-navy text-xs font-bold uppercase tracking-wider hover:bg-brand-mint/90 transition-all cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                Try Again
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => navigate("/courses")}
+              className="inline-flex items-center gap-2 px-5 py-2.5 min-h-[44px] rounded-xl bg-surface-elevated border border-border text-text-primary text-xs font-semibold hover:bg-surface-card transition-all cursor-pointer"
+            >
+              Browse Courses
+            </button>
+          </div>
+        </div>
       </div>
     );
   }
@@ -244,7 +314,7 @@ export default function MyLearning() {
               icon={BookOpen}
               title="No Enrolled Courses Found"
               description="Explore the Zeitnah catalog and enroll in your first course to begin tracking your learning progress."
-              action={() => (window.location.href = "/courses")}
+              action={() => navigate("/courses")}
               actionLabel="Explore Catalog"
             />
           )}

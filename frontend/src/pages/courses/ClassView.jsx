@@ -39,8 +39,10 @@ import {
 import { calculatePlaybackProgress } from "../../utils/playerUnits";
 import { AuthContext } from "../../context/AuthContext";
 import { useToast } from "../../components/ui/Toast";
-import storage, { getDeviceId, getBrowserFingerprint } from "../../services/storage";
+import storage, { getApiBaseUrl, getDeviceId, getBrowserFingerprint } from "../../services/storage";
 import { getErrorBuffer, getBrowserInfo } from "../../utils/errorCapture";
+import { isChunkLoadError } from "../../utils/lazyWithRetry";
+import ChunkLoadRecoveryFallback from "../../components/common/ChunkLoadRecoveryFallback";
 import {
   runPwaVideoDiagnostics,
   recordOtpStatus,
@@ -57,6 +59,46 @@ import ChapterCompleteModal from "../../components/classroom/ChapterCompleteModa
 import KeyboardShortcutsModal from "../../components/classroom/KeyboardShortcutsModal";
 import ResourcePreviewModal from "../../components/classroom/ResourcePreviewModal";
 import useCourseCurriculum from "../../hooks/useCourseCurriculum";
+
+const decodeJwtPayload = (token) => {
+  if (!token || typeof token !== "string") return null;
+  const parts = token.split(".");
+  if (parts.length !== 3) return null;
+  const base64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+  const padded = base64 + "=".repeat((4 - (base64.length % 4)) % 4);
+  return JSON.parse(atob(padded));
+};
+
+const flushSnapshotWithKeepalive = (snapshot, fallbackClassId) => {
+  const token = storage.getAccessToken();
+  const targetLessonId = snapshot?.classId || fallbackClassId;
+  if (!snapshot || !token || !targetLessonId) return;
+
+  try {
+    const payload = decodeJwtPayload(token);
+    if (payload?.exp && payload.exp * 1000 < Date.now()) {
+      // Token already expired; do not send expired token beacon
+      return;
+    }
+  } catch {
+    // Proceed
+  }
+
+  const { targetClassId, body } = sanitizeProgressPayload(snapshot, targetLessonId);
+  const baseUrl = api.defaults.baseURL || getApiBaseUrl();
+  const endpoint = resolveProgressEndpoint(targetClassId, baseUrl);
+  if (!endpoint || !body) return;
+
+  void fetch(endpoint, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
+    keepalive: true,
+  }).catch(() => { });
+};
 
 function loadVdoCipherApi() {
   if (window.VdoPlayer) return Promise.resolve();
@@ -204,19 +246,65 @@ function ClassroomRecoveryCard({
 class ClassViewErrorBoundary extends Component {
   constructor(props) {
     super(props);
-    this.state = { hasError: false, error: null };
+    this.state = { hasError: false, error: null, isChunkError: false };
   }
 
   static getDerivedStateFromError(error) {
-    return { hasError: true, error };
+    return {
+      hasError: true,
+      error,
+      isChunkError: isChunkLoadError(error),
+    };
   }
 
   componentDidCatch(error, errorInfo) {
+    if (isChunkLoadError(error)) {
+      const CHUNK_RELOAD_STORAGE_KEY = "zeitnah_chunk_reload_state";
+      let reloadState = null;
+      try {
+        const raw = sessionStorage.getItem(CHUNK_RELOAD_STORAGE_KEY);
+        if (raw) reloadState = JSON.parse(raw);
+      } catch {
+        // ignore
+      }
+
+      const now = Date.now();
+      const hasRecentReload =
+        reloadState &&
+        now - reloadState.timestamp < 20000 &&
+        reloadState.path === window.location.pathname;
+
+      if (!hasRecentReload) {
+        try {
+          sessionStorage.setItem(
+            CHUNK_RELOAD_STORAGE_KEY,
+            JSON.stringify({
+              timestamp: now,
+              path: window.location.pathname,
+              message: error.message || "classview_chunk_error",
+            })
+          );
+        } catch {
+          // ignore
+        }
+        window.location.reload();
+        return;
+      }
+      return;
+    }
     console.error("[ClassView ErrorBoundary Caught]:", error, errorInfo);
   }
 
   render() {
     if (this.state.hasError) {
+      if (this.state.isChunkError) {
+        return (
+          <ChunkLoadRecoveryFallback
+            onReload={() => window.location.reload()}
+            onHome={() => window.location.assign("/courses")}
+          />
+        );
+      }
       return (
         <div className="min-h-screen bg-bg-base text-text-primary flex flex-col">
           <ClassroomRecoveryCard
@@ -315,6 +403,8 @@ function ClassView() {
     setMountedIframe((prev) => (prev === node ? prev : node));
   }, []);
   const playerRef = useRef(null);
+  const s3PlayerRef = useRef(null);
+  const triggerLessonCompletionEffectsRef = useRef(null);
   const lastSyncedRef = useRef({
     currentTime: 0,
     duration: 0,
@@ -339,22 +429,60 @@ function ClassView() {
     userRef.current = user;
   }, [user]);
 
-  // Keep routeClassId synchronized if navigation occurs
+  // Keep routeClassId synchronized if navigation occurs (depend only on routeClassId to avoid state races)
   useEffect(() => {
-    if (routeClassId && routeClassId !== activeClassId) {
+    if (routeClassId && routeClassId !== activeClassIdRef.current) {
+      if (latestSnapshotRef.current) {
+        flushSnapshotWithKeepalive(latestSnapshotRef.current, activeClassIdRef.current);
+      }
       reloadSequenceRef.current++;
       latestRequestedClassIdRef.current = routeClassId;
+      latestSnapshotRef.current = null;
+      savedProgressBaseRef.current = { coveredSeconds: 0, watchedSeconds: 0 };
+      lastSyncedRef.current = {
+        currentTime: 0,
+        duration: 0,
+        totalCovered: 0,
+        totalPlayed: 0,
+      };
+      playerRef.current = null;
+      s3PlayerRef.current = null;
+      s3ProgressRef.current = {
+        lastSaveTime: 0,
+        lastCurrentTime: 0,
+        saveInFlight: false,
+        sessionElapsed: 0,
+        lastTickTime: 0,
+        maxCoveredSeconds: 0,
+        hasTriggeredCompletionModal: false,
+        pendingCompletion: null,
+      };
       setCourseChapters([]);
       setChapterClasses([]);
       setData(null);
       dataRef.current = null;
       setProgressState(null);
       setVideoData(null);
+      setVdoPlayerError(false);
+      setCurrentVideoTime(0);
+      setSyncState("idle");
       setLoadError(null);
       setLoading(true);
       setActiveClassId(routeClassId);
     }
-  }, [routeClassId, activeClassId]);
+  }, [routeClassId]);
+
+  // Flush latest progress snapshot via keepalive for both S3 and VdoCipher on pagehide/unmount
+  useEffect(() => {
+    const handleGlobalPageHide = () => {
+      flushSnapshotWithKeepalive(latestSnapshotRef.current, activeClassIdRef.current);
+    };
+    window.addEventListener("pagehide", handleGlobalPageHide);
+    return () => {
+      window.removeEventListener("pagehide", handleGlobalPageHide);
+      flushSnapshotWithKeepalive(latestSnapshotRef.current, activeClassIdRef.current);
+    };
+  }, []);
 
   // ══════════════════════════════════════════════════════════
   // CANONICAL IDENTIFIER RESOLUTION (/course/:chapter_id)
@@ -541,12 +669,19 @@ function ClassView() {
     }
   }, [activeClassId]);
 
+  const canStartStream = Boolean(
+    activeClassId &&
+    data?.class?._id &&
+    String(data.class._id) === String(activeClassId) &&
+    !loadError
+  );
+
   // ══════════════════════════════════════════════════════════
   // STREAM SECURITY & CANONICAL 25-SECOND HEARTBEAT
   // Single-device stream lock with recovery (PRESERVED 100%)
   // ══════════════════════════════════════════════════════════
   useEffect(() => {
-    if (!activeClassId) return;
+    if (!activeClassId || !canStartStream) return;
     let heartbeatInterval = null;
     let cachedDeviceId = null;
     let cachedStopToken = null;
@@ -558,6 +693,44 @@ function ClassView() {
         clearInterval(heartbeatInterval);
         heartbeatInterval = null;
       }
+    };
+
+    const handleStreamAccessForbidden = (err, fallbackMessage) => {
+      const status = err?.response?.status;
+      const resData =
+        err?.response?.data && typeof err.response.data === "object"
+          ? err.response.data
+          : {};
+      const errorMsg = resData.message || err?.message || "";
+      const lowerMsg = errorMsg.toLowerCase();
+
+      if (status === 403 && lowerMsg.includes("device")) {
+        toast.error("Playback restricted", "Another device may be currently watching this course.");
+        navigate(-1);
+        return true;
+      }
+
+      if (
+        status === 403 &&
+        (resData.feeBlocked ||
+          resData.isExpired ||
+          lowerMsg.includes("hold") ||
+          lowerMsg.includes("expired") ||
+          lowerMsg.includes("fee") ||
+          lowerMsg.includes("purchase") ||
+          lowerMsg.includes("enrolled") ||
+          lowerMsg.includes("access"))
+      ) {
+        stopHeartbeat();
+        const streamErr = buildClassLoadError(err, fallbackMessage);
+        if (!streamErr.courseId && dataRef.current?.course?._id) {
+          streamErr.courseId = dataRef.current.course._id;
+        }
+        setLoadError(streamErr);
+        return true;
+      }
+
+      return false;
     };
 
     const sendHeartbeat = async (devId) => {
@@ -592,25 +765,12 @@ function ClassView() {
           } catch (recoveryErr) {
             isRecovering = false;
             const recoveryStatus = recoveryErr?.response?.status;
-            const recoveryMsg = recoveryErr?.response?.data?.message || recoveryErr?.message || "";
-            if (recoveryStatus === 403 && recoveryMsg.toLowerCase().includes("device")) {
-              toast.error("Playback restricted", "Another device may be currently watching this course.");
-              navigate(-1);
-            } else if (recoveryStatus === 401) {
+            if (!handleStreamAccessForbidden(recoveryErr, "Playback not permitted.") && recoveryStatus === 401) {
               toast.error("Session expired", "Please log in again to continue.");
             }
           }
         } else if (status === 403) {
-          if (errorMsg.toLowerCase().includes("device")) {
-            toast.error("Playback restricted", "Another device may be currently watching this course.");
-            navigate(-1);
-          } else if (
-            errorMsg.toLowerCase().includes("purchase") ||
-            errorMsg.toLowerCase().includes("enrolled")
-          ) {
-            toast.error("Access Restricted", "Please purchase or enroll in this course to access this class.");
-            navigate(-1);
-          } else {
+          if (!handleStreamAccessForbidden(err, "Playback not permitted.")) {
             toast.error("Access Denied", errorMsg || "Playback not permitted.");
           }
         }
@@ -646,19 +806,8 @@ function ClassView() {
       } catch (error) {
         if (!isMounted) return;
         const status = error?.response?.status;
-        const errorMsg = error?.response?.data?.message || error?.message || "";
         console.error("[Stream] start-stream failed:", error);
-        if (status === 403 && errorMsg.toLowerCase().includes("device")) {
-          toast.error("Playback restricted", "Another device may be currently watching this course.");
-          navigate(-1);
-        } else if (
-          status === 403 &&
-          (errorMsg.toLowerCase().includes("purchase") ||
-            errorMsg.toLowerCase().includes("enrolled"))
-        ) {
-          toast.error("Access Restricted", "Please purchase or enroll in this course to access this class.");
-          navigate(-1);
-        } else if (status === 401) {
+        if (!handleStreamAccessForbidden(error, "Playback not permitted.") && status === 401) {
           toast.error("Session expired", "Please log in again to continue.");
         }
       }
@@ -714,7 +863,7 @@ function ClassView() {
       window.removeEventListener("beforeunload", handleUnload);
       window.removeEventListener("pagehide", handleUnload);
     };
-  }, [activeClassId, navigate, toast]);
+  }, [activeClassId, canStartStream, navigate, toast]);
 
   // ══════════════════════════════════════════════════════════
   // PROGRESS REFS SYNCHRONIZATION
@@ -870,6 +1019,7 @@ function ClassView() {
 
         const res = await api.post(endpoint, body);
 
+        const wasCompletedBeforeSave = completedPersisted;
         if (res.data?.classProgress?.completed || body.completed) {
           completedPersisted = true;
         }
@@ -883,6 +1033,10 @@ function ClassView() {
           };
           setProgressState(res.data);
           setSyncState("saved");
+
+          if (!wasCompletedBeforeSave && (res.data?.classProgress?.completed || body.completed)) {
+            triggerLessonCompletionEffectsRef.current?.(targetClassId);
+          }
         }
       } catch (error) {
         console.warn("[VdoCipher] Progress save error:", error);
@@ -908,38 +1062,7 @@ function ClassView() {
     };
 
     const flushLatestProgress = () => {
-      const snapshot = latestSnapshotRef.current;
-      const token = storage.getAccessToken();
-      const targetLessonId = snapshot?.classId || boundClassId;
-      if (!snapshot || !token || !targetLessonId) return;
-
-      try {
-        const parts = token.split('.');
-        if (parts.length === 3) {
-          const payload = JSON.parse(atob(parts[1]));
-          if (payload?.exp && payload.exp * 1000 < Date.now()) {
-            // Token already expired; do not send expired token beacon
-            return;
-          }
-        }
-      } catch {
-        // Proceed
-      }
-
-      const { targetClassId, body } = sanitizeProgressPayload(snapshot, targetLessonId);
-      const baseUrl = api.defaults.baseURL || "https://zeitnahacademy.com/api";
-      const endpoint = resolveProgressEndpoint(targetClassId, baseUrl);
-      if (!endpoint || !body) return;
-
-      void fetch(endpoint, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${token}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(body),
-        keepalive: true,
-      });
+      flushSnapshotWithKeepalive(latestSnapshotRef.current, boundClassId);
     };
 
     const captureFinalSnapshotSync = (forceCompleted = false) => {
@@ -1068,12 +1191,9 @@ function ClassView() {
           const token = storage.getAccessToken();
           if (token) {
             try {
-              const parts = token.split('.');
-              if (parts.length === 3) {
-                const payload = JSON.parse(atob(parts[1]));
-                if (payload?.exp && payload.exp * 1000 - Date.now() < 60000) {
-                  await getRefreshedToken().catch(() => { });
-                }
+              const payload = decodeJwtPayload(token);
+              if (payload?.exp && payload.exp * 1000 - Date.now() < 60000) {
+                await getRefreshedToken().catch(() => { });
               }
             } catch {
               // Ignore JWT decode errors
@@ -1461,18 +1581,7 @@ function ClassView() {
             // Chapter Completion & Autoplay Trigger (Cross-Chapter Enabled)
             if (isEnding && !s3State.hasTriggeredCompletionModal) {
               s3State.hasTriggeredCompletionModal = true;
-              const currentCurriculum = unifiedCurriculumRef.current;
-              const isLast = currentCurriculum?.isLastLessonInChapter;
-              const nextOne = currentCurriculum?.nextLesson;
-
-              if (isLast) {
-                setChapterCompleteModalOpen(true);
-              } else if (autoPlayNext && nextOne && nextOne.id && !nextOne.locked && !nextOne.isLocked) {
-                toast.info("Autoplay", `Loading next lesson: ${nextOne.title}`);
-                setTimeout(() => {
-                  handleSelectLesson(nextOne);
-                }, 1500);
-              }
+              triggerLessonCompletionEffectsRef.current?.();
             }
           }
         })
@@ -1490,14 +1599,33 @@ function ClassView() {
           }
         });
     },
-    [autoPlayNext, handleSelectLesson, toast]
+    []
   );
 
   useEffect(() => {
     handleS3ProgressUpdateRef.current = handleS3ProgressUpdate;
   }, [handleS3ProgressUpdate]);
 
-  // Cross-platform video seek handler (Native VdoCipher App + Web Iframe Player)
+  const triggerLessonCompletionEffects = useCallback(() => {
+    const currentCurriculum = unifiedCurriculumRef.current;
+    const isLast = currentCurriculum?.isLastLessonInChapter;
+    const nextOne = currentCurriculum?.nextLesson;
+
+    if (isLast) {
+      setChapterCompleteModalOpen(true);
+    } else if (autoPlayNext && nextOne && nextOne.id && !nextOne.locked && !nextOne.isLocked) {
+      toast.info("Autoplay", `Loading next lesson: ${nextOne.title}`);
+      setTimeout(() => {
+        handleSelectLesson(nextOne);
+      }, 1500);
+    }
+  }, [autoPlayNext, handleSelectLesson, toast]);
+
+  useEffect(() => {
+    triggerLessonCompletionEffectsRef.current = triggerLessonCompletionEffects;
+  }, [triggerLessonCompletionEffects]);
+
+  // Cross-platform video seek handler (Native VdoCipher App + Web Iframe + S3 VideoPlayer)
   const handleSeek = useCallback(
     (seconds) => {
       const targetSeconds = Math.max(0, Number(seconds) || 0);
@@ -1520,8 +1648,14 @@ function ClassView() {
         }
       }
 
-      // 2. Seek web VdoPlayer or iframe if available
-      if (playerRef.current?.video) {
+      // 2. Seek S3 HTML5/HLS VideoPlayer, web VdoPlayer, or VdoCipher iframe
+      if (s3PlayerRef.current?.seekTo) {
+        try {
+          s3PlayerRef.current.seekTo(targetSeconds, { shouldPlay: true });
+        } catch (err) {
+          console.warn("[ClassView] S3 player seek error:", err);
+        }
+      } else if (playerRef.current?.video) {
         try {
           playerRef.current.video.currentTime = targetSeconds;
         } catch (err) {
@@ -1800,6 +1934,16 @@ function ClassView() {
               onVdoReload={handleVdoReload}
               onRefreshPlaybackUrl={refreshPlaybackUrl}
               onProgressUpdate={handleS3ProgressUpdate}
+              onVideoEnded={() => {
+                const dur = s3ProgressRef.current?.duration || currentVideoTime || 0;
+                handleS3ProgressUpdate({
+                  currentTime: dur,
+                  duration: dur,
+                  completed: true,
+                  classId: cls?._id || activeClassId,
+                });
+              }}
+              s3PlayerRef={s3PlayerRef}
               isOverlayOpen={Boolean(
                 curriculumOpen ||
                 chapterCompleteModalOpen ||
