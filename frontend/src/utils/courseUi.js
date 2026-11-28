@@ -582,3 +582,107 @@ export function mergePendingSaveOptions(existingPending, incomingOptions = {}) {
   };
 }
 
+/**
+ * Strips raw HTML tags and control characters from student-facing hold/denial messages.
+ */
+export function sanitizeAccessText(value) {
+  if (typeof value !== 'string') return '';
+  return value
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/[\u0000-\u001F\u007F]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function formatHoldDateLabel(rawDate) {
+  if (!rawDate) return null;
+  const parsed = new Date(rawDate);
+  if (Number.isNaN(parsed.getTime())) return null;
+  try {
+    return parsed.toLocaleDateString('en-GB', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      timeZone: 'UTC',
+    });
+  } catch {
+    return parsed.toISOString().slice(0, 10);
+  }
+}
+
+/**
+ * Resolves consistent student-facing Course Access On Hold details
+ * (distinguishing expired/auto-cut End_Date holds vs manual/fee holds).
+ */
+export function getCourseAccessHoldInfo(source = {}, courseFallback = {}) {
+  const merged = {
+    feeBlocked: Boolean(source?.feeBlocked || courseFallback?.feeBlocked),
+    accessReason:
+      source?.accessReason ||
+      courseFallback?.accessReason ||
+      source?.message ||
+      '',
+    accessStatus: source?.accessStatus || courseFallback?.accessStatus || null,
+    feeDeadline: source?.feeDeadline || courseFallback?.feeDeadline || null,
+    enrollmentEndDate:
+      source?.enrollmentEndDate || courseFallback?.enrollmentEndDate || null,
+    isExpired: Boolean(source?.isExpired || courseFallback?.isExpired),
+  };
+
+  const normalizedStatus = String(merged.accessStatus || '')
+    .trim()
+    .toLowerCase();
+  const endDateObj = merged.enrollmentEndDate
+    ? new Date(merged.enrollmentEndDate)
+    : null;
+  const isEndDatePast = Boolean(
+    endDateObj &&
+      !Number.isNaN(endDateObj.getTime()) &&
+      endDateObj.getTime() < Date.now(),
+  );
+  const isExpired =
+    merged.isExpired ||
+    normalizedStatus === 'denied_expired' ||
+    normalizedStatus === 'expired' ||
+    isEndDatePast;
+
+  const endDateLabel = formatHoldDateLabel(merged.enrollmentEndDate);
+  const deadlineLabel = formatHoldDateLabel(merged.feeDeadline);
+  const sanitizedReason = sanitizeAccessText(merged.accessReason);
+
+  const fallbackReason = isExpired
+    ? endDateLabel
+      ? `Course access expired on ${endDateLabel} because your enrollment end date has passed.`
+      : 'Course access has expired because your enrollment end date has passed.'
+    : deadlineLabel
+      ? `Course access is temporarily on hold pending fee settlement (fee deadline: ${deadlineLabel}).`
+      : 'Course access is temporarily on hold due to a pending fee balance or administrative hold.';
+
+  const dateNote =
+    isExpired && endDateLabel
+      ? `Enrollment ended: ${endDateLabel}`
+      : !isExpired && deadlineLabel
+        ? `Fee deadline: ${deadlineLabel}`
+        : isExpired === false && endDateLabel
+          ? `Enrollment end date: ${endDateLabel}`
+          : null;
+
+  return {
+    isOnHold: Boolean(
+      merged.feeBlocked ||
+        isExpired ||
+        (sanitizedReason &&
+          sanitizedReason.toLowerCase() !== 'course not purchased'),
+    ),
+    isExpired,
+    title: 'Course Access On Hold',
+    statusBadge: isExpired ? 'Access Expired' : 'Fee / Access Hold',
+    reason: sanitizedReason || fallbackReason,
+    hasCustomReason: Boolean(sanitizedReason),
+    dateNote,
+    accessStatus: merged.accessStatus,
+    feeDeadline: merged.feeDeadline,
+    enrollmentEndDate: merged.enrollmentEndDate,
+  };
+}
+

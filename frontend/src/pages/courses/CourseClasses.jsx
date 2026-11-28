@@ -12,8 +12,13 @@ import {
   ChevronRight,
 } from "lucide-react";
 import ClassCard from "../../components/courses/ClassCard";
+import CourseHoldNotice from "../../components/courses/CourseHoldNotice";
 import api from "../../services/api";
-import { formatDuration, parseDurationToSeconds } from "../../utils/courseUi";
+import {
+  formatDuration,
+  parseDurationToSeconds,
+  getCourseAccessHoldInfo,
+} from "../../utils/courseUi";
 
 function CourseClasses() {
   const { chapterCode, courseId } = useParams();
@@ -43,6 +48,11 @@ function CourseClasses() {
           setErrorState({
             status,
             feeBlocked: Boolean(resData.feeBlocked),
+            accessReason: resData.accessReason || null,
+            accessStatus: resData.accessStatus || null,
+            feeDeadline: resData.feeDeadline || null,
+            enrollmentEndDate: resData.enrollmentEndDate || null,
+            isExpired: Boolean(resData.isExpired),
             message:
               resData.accessReason ||
               resData.message ||
@@ -140,6 +150,10 @@ function CourseClasses() {
   if (!data || !data.chapter) {
     const isForbidden = errorState?.status === 403;
     const isNotFound = errorState?.status === 404;
+    const holdInfo =
+      isForbidden && (errorState?.feeBlocked || errorState?.isExpired)
+        ? getCourseAccessHoldInfo(errorState)
+        : null;
     return (
       <div className="flex min-h-[60vh] flex-col items-center justify-center text-center max-w-md mx-auto space-y-4">
         <div className="w-12 h-12 rounded-2xl bg-surface-elevated border border-border flex items-center justify-center text-warning">
@@ -147,16 +161,21 @@ function CourseClasses() {
         </div>
         <h2 className="font-heading font-bold text-lg text-text-primary">
           {isForbidden
-            ? errorState?.feeBlocked
-              ? "Course Access On Hold"
+            ? holdInfo
+              ? holdInfo.title
               : "Enrollment Required"
             : isNotFound
               ? "Chapter Not Found"
               : "Unable to Load Lessons"}
         </h2>
-        <p className="text-text-muted text-sm font-medium">
-          {errorState?.message || "Unable to load chapter lessons right now."}
+        <p className="text-text-muted text-sm font-medium break-words">
+          {holdInfo
+            ? holdInfo.reason
+            : errorState?.message || "Unable to load chapter lessons right now."}
         </p>
+        {holdInfo?.dateNote && (
+          <p className="text-xs font-mono text-text-muted">{holdInfo.dateNote}</p>
+        )}
         <div className="flex items-center gap-3">
           {!isForbidden && !isNotFound && (
             <button
@@ -310,6 +329,17 @@ function CourseClasses() {
           )}
         </div>
       </motion.section>
+
+      {/* ── Access Hold Notice (if fee-blocked / expired in preview mode) ── */}
+      {!purchased && getCourseAccessHoldInfo(data, course).isOnHold && (
+        <CourseHoldNotice
+          source={data}
+          course={course}
+          variant="banner"
+          onResolve={() => navigate(`/courses/${courseId}/chapters`)}
+          actionLabel="View Course Status"
+        />
+      )}
 
       {/* ── Lesson Directory ── */}
       <section aria-labelledby="lesson-directory-title" className="space-y-4">

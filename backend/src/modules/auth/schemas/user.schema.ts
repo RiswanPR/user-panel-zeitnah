@@ -287,6 +287,24 @@ export class User {
           default: '',
         },
 
+        feeAccessReason: {
+          type: String,
+          default: '',
+        },
+
+        lastAccessActionReason: {
+          type: String,
+          default: '',
+        },
+
+        feeDeadline: {
+          type: Date,
+        },
+
+        enrollmentEndDate: {
+          type: Date,
+        },
+
         pendingBalance: {
           type: Number,
           default: 0,
@@ -430,6 +448,14 @@ export class User {
     feeStatus?: string;
 
     accessReason?: string;
+
+    feeAccessReason?: string;
+
+    lastAccessActionReason?: string;
+
+    feeDeadline?: Date;
+
+    enrollmentEndDate?: Date;
 
     pendingBalance?: number;
 

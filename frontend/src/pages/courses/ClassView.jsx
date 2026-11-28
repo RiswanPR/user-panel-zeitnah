@@ -25,6 +25,7 @@ import {
   getUploadUrl,
   getVdoCipherEmbedUrl,
   formatVdoPlayerError,
+  getCourseAccessHoldInfo,
   isZeitnahNativeApp,
   createProgressSnapshot,
   sanitizeProgressPayload,
@@ -383,6 +384,10 @@ function ClassView() {
             isNotFound: status === 404,
             feeBlocked: Boolean(resData.feeBlocked),
             accessReason: resData.accessReason || null,
+            accessStatus: resData.accessStatus || null,
+            feeDeadline: resData.feeDeadline || null,
+            enrollmentEndDate: resData.enrollmentEndDate || null,
+            isExpired: Boolean(resData.isExpired),
             courseId: resData.courseId || null,
             message: isTimeout
               ? "The server is taking too long to respond. Please try again."
@@ -497,6 +502,10 @@ function ClassView() {
         isNotFound: status === 404,
         feeBlocked: Boolean(resData.feeBlocked),
         accessReason: resData.accessReason || null,
+        accessStatus: resData.accessStatus || null,
+        feeDeadline: resData.feeDeadline || null,
+        enrollmentEndDate: resData.enrollmentEndDate || null,
+        isExpired: Boolean(resData.isExpired),
         courseId: resData.courseId || null,
         message: isTimeout
           ? "The server is taking too long to respond. Please try again."
@@ -1666,14 +1675,18 @@ function ClassView() {
     const targetCourseId = loadError.courseId || data?.course?._id;
     const isAccessDenied = loadError.isAccessDenied || loadError.status === 403;
     const isNotFound = loadError.isNotFound || loadError.status === 404;
+    const holdInfo =
+      isAccessDenied && (loadError.feeBlocked || loadError.isExpired)
+        ? getCourseAccessHoldInfo(loadError)
+        : null;
 
     return (
       <div className="min-h-screen bg-bg-base text-text-primary flex flex-col">
         <ClassroomRecoveryCard
           title={
             isAccessDenied
-              ? loadError.feeBlocked
-                ? "Course Access On Hold"
+              ? holdInfo
+                ? holdInfo.title
                 : "Course Enrollment Required"
               : isNotFound
                 ? "Lesson Not Found"
@@ -1682,9 +1695,11 @@ function ClassView() {
                   : "Something interrupted your lesson"
           }
           message={
-            loadError.accessReason ||
-            loadError.message ||
-            "We couldn't load this learning session. Please check your network connection and retry."
+            holdInfo
+              ? `${holdInfo.reason}${holdInfo.dateNote ? ` (${holdInfo.dateNote})` : ""}`
+              : loadError.accessReason ||
+                loadError.message ||
+                "We couldn't load this learning session. Please check your network connection and retry."
           }
           isTimeout={loadError.isTimeout}
           isAccessDenied={isAccessDenied}

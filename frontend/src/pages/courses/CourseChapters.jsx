@@ -13,11 +13,12 @@ import ChapterCard from "../../components/courses/ChapterCard";
 import CourseTypeBadge from "../../components/courses/CourseTypeBadge";
 import CourseEnquiryModal from "../../components/courses/CourseEnquiryModal";
 import CourseCoverFallback from "../../components/courses/CourseCoverFallback";
+import CourseHoldNotice from "../../components/courses/CourseHoldNotice";
 import OptimizedImage from "../../components/ui/OptimizedImage";
 import api from "../../services/api";
 import { useImagePreloader } from "../../hooks/useImagePreloader";
 import { normalizeCurriculum } from "../../utils/courseCurriculum";
-import { getUploadUrl } from "../../utils/courseUi";
+import { getUploadUrl, getCourseAccessHoldInfo } from "../../utils/courseUi";
 
 function CourseChapters() {
   const { courseId } = useParams();
@@ -45,6 +46,11 @@ function CourseChapters() {
           setErrorState({
             status,
             feeBlocked: Boolean(resData.feeBlocked),
+            accessReason: resData.accessReason || null,
+            accessStatus: resData.accessStatus || null,
+            feeDeadline: resData.feeDeadline || null,
+            enrollmentEndDate: resData.enrollmentEndDate || null,
+            isExpired: Boolean(resData.isExpired),
             message:
               resData.accessReason ||
               resData.message ||
@@ -117,6 +123,10 @@ function CourseChapters() {
   if (!data || !data.course) {
     const isForbidden = errorState?.status === 403;
     const isNotFound = errorState?.status === 404;
+    const errorHoldInfo =
+      isForbidden && (errorState?.feeBlocked || errorState?.isExpired)
+        ? getCourseAccessHoldInfo(errorState)
+        : null;
     return (
       <div className="flex min-h-[60vh] flex-col items-center justify-center text-center max-w-md mx-auto space-y-4">
         <div className="w-12 h-12 rounded-2xl bg-surface-elevated border border-border flex items-center justify-center text-warning">
@@ -124,16 +134,23 @@ function CourseChapters() {
         </div>
         <h2 className="font-heading font-bold text-lg text-text-primary">
           {isForbidden
-            ? errorState?.feeBlocked
-              ? "Course Access On Hold"
+            ? errorHoldInfo
+              ? errorHoldInfo.title
               : "Enrollment Required"
             : isNotFound
               ? "Course Not Found"
               : "Unable to Load Syllabus"}
         </h2>
-        <p className="text-text-muted text-sm font-medium">
-          {errorState?.message || "Unable to load course syllabus right now."}
+        <p className="text-text-muted text-sm font-medium break-words">
+          {errorHoldInfo
+            ? errorHoldInfo.reason
+            : errorState?.message || "Unable to load course syllabus right now."}
         </p>
+        {errorHoldInfo?.dateNote && (
+          <p className="text-xs font-mono text-text-muted">
+            {errorHoldInfo.dateNote}
+          </p>
+        )}
         <div className="flex items-center gap-3">
           {!isForbidden && !isNotFound && (
             <button
@@ -157,8 +174,22 @@ function CourseChapters() {
     );
   }
 
-  const { course, chapters = [], purchased, feeBlocked, accessReason } = data;
-  const isFeeBlocked = Boolean(feeBlocked || course?.feeBlocked);
+  const {
+    course,
+    chapters = [],
+    purchased,
+    feeBlocked,
+    accessReason,
+    accessStatus,
+    feeDeadline,
+    enrollmentEndDate,
+    isExpired,
+  } = data;
+  const holdInfo = getCourseAccessHoldInfo(
+    { feeBlocked, accessReason, accessStatus, feeDeadline, enrollmentEndDate, isExpired },
+    course,
+  );
+  const isFeeBlocked = Boolean(feeBlocked || course?.feeBlocked || holdInfo.isOnHold);
   const isPurchased =
     !isFeeBlocked &&
     (Boolean(purchased) ||
@@ -322,7 +353,13 @@ function CourseChapters() {
                   className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-brand-yellow text-brand-navy font-bold text-xs uppercase tracking-wider shadow-md hover:bg-brand-yellow/90 transition-all cursor-pointer focus-ring"
                 >
                   <HelpCircle className="w-4 h-4" />
-                  <span>{isFeeBlocked ? "Resolve Access Hold" : "Enquire About Course"}</span>
+                  <span>
+                    {holdInfo.isExpired
+                      ? "Resolve Expired Access"
+                      : isFeeBlocked
+                        ? "Resolve Access Hold"
+                        : "Enquire About Course"}
+                  </span>
                 </button>
               )}
             </div>
@@ -331,25 +368,13 @@ function CourseChapters() {
       </motion.section>
 
       {/* ── Unlocked/Locked Guidance Notice ── */}
-      {!isPurchased && isFeeBlocked ? (
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-xl border border-warning/30 bg-warning/10 p-4 sm:p-5">
-          <div className="flex items-start gap-3">
-            <Lock className="w-5 h-5 text-warning shrink-0 mt-0.5" />
-            <div>
-              <h3 className="text-sm font-bold text-text-primary">Course Access On Hold</h3>
-              <p className="text-xs text-text-muted mt-0.5">
-                {accessReason || course?.accessReason || "Access to full course modules is paused due to a pending fee balance or administrative hold."}
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={() => setEnquiryModalOpen(true)}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-brand-yellow text-brand-navy text-xs font-bold uppercase tracking-wider hover:bg-brand-yellow/90 transition-all shrink-0 cursor-pointer"
-          >
-            Contact Support
-          </button>
-        </div>
+      {!isPurchased && holdInfo.isOnHold ? (
+        <CourseHoldNotice
+          source={data}
+          course={course}
+          variant="banner"
+          onResolve={() => setEnquiryModalOpen(true)}
+        />
       ) : !isPurchased && String(course.type || "").trim().toLowerCase() === "recording" ? (
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-xl border border-brand-mint/20 bg-brand-mint/5 p-4 sm:p-5">
           <div className="flex items-start gap-3">

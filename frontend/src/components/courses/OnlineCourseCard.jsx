@@ -13,6 +13,7 @@ import OptimizedImage from "../ui/OptimizedImage";
 import CourseTypeBadge from "./CourseTypeBadge";
 import CourseEnquiryModal from "./CourseEnquiryModal";
 import CourseCoverFallback from "./CourseCoverFallback";
+import CourseHoldNotice from "./CourseHoldNotice";
 import ZeitnahZMotif from "./ZeitnahZMotif";
 import { getUploadUrl } from "../../utils/courseUi";
 import { useCardSpotlight } from "../../hooks/useCardSpotlight";
@@ -152,6 +153,10 @@ const OnlineCourseCard = memo(function OnlineCourseCard({ course, compact = fals
           </div>
 
           <div className="space-y-3 pt-3 border-t border-border mt-auto">
+            {!purchased && (course.feeBlocked || course.isExpired) && (
+              <CourseHoldNotice course={course} variant="card" />
+            )}
+
             {purchased ? (
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between text-[10px] font-mono text-text-muted uppercase">

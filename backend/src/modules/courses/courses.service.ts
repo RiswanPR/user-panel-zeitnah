@@ -209,6 +209,12 @@ export class CoursesService {
     'cancelled',
     'inactive',
     'expired',
+    'denied_expired',
+  ]);
+
+  private readonly expiredEnrollmentStatuses = new Set([
+    'denied_expired',
+    'expired',
   ]);
 
   private readonly feeBlockedEnrollmentStatuses = new Set([
@@ -219,7 +225,67 @@ export class CoursesService {
     'hold',
     'unpaid_blocked',
     'suspended_fee',
+    'denied_fee',
+    'denied_manual',
+    'denied',
   ]);
+
+  private sanitizeStudentAccessReason(value: unknown): string {
+    if (typeof value !== 'string') return '';
+    return value
+      .replace(/<[^>]*>/g, ' ')
+      .replace(/[\u0000-\u001F\u007F]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 300);
+  }
+
+  private parseValidAccessDate(value: unknown): Date | null {
+    if (!value) return null;
+    const parsed = value instanceof Date ? value : new Date(String(value));
+    return Number.isNaN(parsed.getTime()) ? null : parsed;
+  }
+
+  private formatStudentDateLabel(date: Date | null): string | null {
+    if (!date) return null;
+    try {
+      return date.toLocaleDateString('en-GB', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+        timeZone: 'UTC',
+      });
+    } catch {
+      return date.toISOString().slice(0, 10);
+    }
+  }
+
+  private resolveCustomAccessReason(
+    enrollment: any,
+    user?: any,
+    ledgerEntry?: any,
+  ): string {
+    const candidates = [
+      enrollment?.feeAccessReason,
+      ledgerEntry?.feeAccessReason,
+      ledgerEntry?.lastAccessActionReason,
+      enrollment?.lastAccessActionReason,
+      ledgerEntry?.accessReason,
+      enrollment?.accessReason,
+      ledgerEntry?.holdReason,
+      enrollment?.holdReason,
+      ledgerEntry?.denialReason,
+      enrollment?.denialReason,
+      user?.feeAccessReason,
+      user?.lastAccessActionReason,
+      user?.accessReason,
+    ];
+    for (const candidate of candidates) {
+      const cleaned = this.sanitizeStudentAccessReason(candidate);
+      if (cleaned) return cleaned;
+    }
+    return '';
+  }
 
   private evaluateEnrollmentAccess(
     enrollment: any,
@@ -229,12 +295,20 @@ export class CoursesService {
     hasAccess: boolean;
     feeBlocked: boolean;
     accessReason: string | null;
+    accessStatus: string | null;
+    feeDeadline: string | null;
+    enrollmentEndDate: string | null;
+    isExpired: boolean;
   } {
     if (!enrollment) {
       return {
         hasAccess: false,
         feeBlocked: false,
         accessReason: 'Course not purchased',
+        accessStatus: null,
+        feeDeadline: null,
+        enrollmentEndDate: null,
+        isExpired: false,
       };
     }
 
@@ -256,11 +330,39 @@ export class CoursesService {
       .trim()
       .toLowerCase();
 
+    const ledgerAccessStatus = String(ledgerEntry?.accessStatus || '')
+      .trim()
+      .toLowerCase();
     const ledgerStatus = String(
-      ledgerEntry?.status || ledgerEntry?.accessStatus || '',
+      ledgerAccessStatus || ledgerEntry?.status || '',
     )
       .trim()
       .toLowerCase();
+
+    const endDateObj = this.parseValidAccessDate(
+      ledgerEntry?.enrollmentEndDate ||
+        ledgerEntry?.End_Date ||
+        ledgerEntry?.endDate ||
+        enrollment?.enrollmentEndDate ||
+        enrollment?.End_Date ||
+        enrollment?.endDate,
+    );
+    const feeDeadlineObj = this.parseValidAccessDate(
+      ledgerEntry?.feeDeadline || enrollment?.feeDeadline || user?.feeDeadline,
+    );
+    const enrollmentEndDate = endDateObj ? endDateObj.toISOString() : null;
+    const feeDeadline = feeDeadlineObj ? feeDeadlineObj.toISOString() : null;
+
+    const isExpiredStatus =
+      this.expiredEnrollmentStatuses.has(ledgerStatus) ||
+      this.expiredEnrollmentStatuses.has(enrollmentAccessStatus) ||
+      this.expiredEnrollmentStatuses.has(enrollmentStatus) ||
+      this.expiredEnrollmentStatuses.has(userAccessStatus);
+    const isExpiredByDate = Boolean(
+      endDateObj && endDateObj.getTime() < Date.now(),
+    );
+    const isExpired = isExpiredStatus || isExpiredByDate;
+
     const ledgerBlocked = Boolean(
       ledgerEntry &&
         (ledgerEntry.accessBlocked === true ||
@@ -279,18 +381,54 @@ export class CoursesService {
       ledgerBlocked ||
       userFeeDenied;
 
-    if (isFeeBlocked) {
+    const resolvedStatus =
+      ledgerAccessStatus ||
+      enrollmentAccessStatus ||
+      (isExpired ? 'denied_expired' : '') ||
+      ledgerStatus ||
+      enrollmentFeeStatus ||
+      (isFeeBlocked ? 'fee_blocked' : '') ||
+      enrollmentStatus ||
+      userAccessStatus ||
+      null;
+
+    const customReason = this.resolveCustomAccessReason(
+      enrollment,
+      user,
+      ledgerEntry,
+    );
+
+    if (isExpired) {
+      const endLabel = this.formatStudentDateLabel(endDateObj);
       return {
         hasAccess: false,
         feeBlocked: true,
         accessReason:
-          String(
-            enrollment.accessReason ||
-              ledgerEntry?.accessReason ||
-              user?.accessReason ||
-              '',
-          ).trim() ||
-          'Course access is temporarily on hold due to a pending fee balance',
+          customReason ||
+          (endLabel
+            ? `Course access expired on ${endLabel} because your enrollment end date has passed.`
+            : 'Course access has expired because your enrollment end date has passed.'),
+        accessStatus: resolvedStatus || 'denied_expired',
+        feeDeadline,
+        enrollmentEndDate,
+        isExpired: true,
+      };
+    }
+
+    if (isFeeBlocked) {
+      const deadlineLabel = this.formatStudentDateLabel(feeDeadlineObj);
+      return {
+        hasAccess: false,
+        feeBlocked: true,
+        accessReason:
+          customReason ||
+          (deadlineLabel
+            ? `Course access is temporarily on hold due to a pending fee balance (fee deadline: ${deadlineLabel}).`
+            : 'Course access is temporarily on hold due to a pending fee balance'),
+        accessStatus: resolvedStatus || 'fee_blocked',
+        feeDeadline,
+        enrollmentEndDate,
+        isExpired: false,
       };
     }
 
@@ -298,9 +436,11 @@ export class CoursesService {
       return {
         hasAccess: false,
         feeBlocked: false,
-        accessReason:
-          String(enrollment.accessReason || '').trim() ||
-          'Enrollment access has been deactivated',
+        accessReason: customReason || 'Enrollment access has been deactivated',
+        accessStatus: resolvedStatus || 'revoked',
+        feeDeadline,
+        enrollmentEndDate,
+        isExpired: false,
       };
     }
 
@@ -314,8 +454,12 @@ export class CoursesService {
         hasAccess: false,
         feeBlocked: false,
         accessReason:
-          String(enrollment.accessReason || '').trim() ||
+          customReason ||
           `Enrollment status is ${enrollmentStatus || enrollmentAccessStatus}`,
+        accessStatus: resolvedStatus,
+        feeDeadline,
+        enrollmentEndDate,
+        isExpired: false,
       };
     }
 
@@ -323,6 +467,10 @@ export class CoursesService {
       hasAccess: true,
       feeBlocked: false,
       accessReason: null,
+      accessStatus: resolvedStatus,
+      feeDeadline,
+      enrollmentEndDate,
+      isExpired: false,
     };
   }
 
@@ -353,9 +501,16 @@ export class CoursesService {
         .collection('student_fee_ledgers')
         .find({ $or: filters })
         .toArray();
+      docs.sort((a: any, b: any) => {
+        const timeA = new Date(a?.updatedAt || a?.createdAt || 0).getTime() || 0;
+        const timeB = new Date(b?.updatedAt || b?.createdAt || 0).getTime() || 0;
+        return timeB - timeA;
+      });
       for (const doc of docs) {
         const key = doc?.courseId ? String(doc.courseId) : '__global__';
-        ledgerMap.set(key, doc);
+        if (!ledgerMap.has(key)) {
+          ledgerMap.set(key, doc);
+        }
       }
     } catch {
       // Collection optional or unavailable in isolated unit tests
@@ -372,7 +527,15 @@ export class CoursesService {
 
   private buildAccessForbiddenException(
     courseId: string,
-    access: { hasAccess: boolean; feeBlocked: boolean; accessReason: string | null },
+    access: {
+      hasAccess: boolean;
+      feeBlocked: boolean;
+      accessReason: string | null;
+      accessStatus?: string | null;
+      feeDeadline?: string | null;
+      enrollmentEndDate?: string | null;
+      isExpired?: boolean;
+    },
     defaultMessage: string,
     hasEnrollment: boolean,
   ): ForbiddenException {
@@ -389,8 +552,36 @@ export class CoursesService {
       code: access.feeBlocked ? 'COURSE_FEE_BLOCKED' : 'COURSE_ACCESS_DENIED',
       feeBlocked: Boolean(hasEnrollment && access.feeBlocked),
       accessReason: hasEnrollment && !access.hasAccess ? access.accessReason : message,
+      accessStatus: hasEnrollment && !access.hasAccess ? access.accessStatus ?? null : null,
+      feeDeadline: hasEnrollment && !access.hasAccess ? access.feeDeadline ?? null : null,
+      enrollmentEndDate:
+        hasEnrollment && !access.hasAccess ? access.enrollmentEndDate ?? null : null,
+      isExpired: Boolean(hasEnrollment && !access.hasAccess && access.isExpired),
       courseId,
     });
+  }
+
+  private formatCourseAccessMetadata(
+    hasEnrollment: boolean,
+    access: {
+      hasAccess: boolean;
+      feeBlocked: boolean;
+      accessReason: string | null;
+      accessStatus?: string | null;
+      feeDeadline?: string | null;
+      enrollmentEndDate?: string | null;
+      isExpired?: boolean;
+    },
+  ) {
+    const blockedOrDenied = Boolean(hasEnrollment && !access.hasAccess);
+    return {
+      feeBlocked: Boolean(hasEnrollment && access.feeBlocked),
+      accessReason: blockedOrDenied ? access.accessReason : null,
+      accessStatus: blockedOrDenied ? access.accessStatus ?? null : access.accessStatus ?? null,
+      feeDeadline: access.feeDeadline ?? null,
+      enrollmentEndDate: access.enrollmentEndDate ?? null,
+      isExpired: Boolean(blockedOrDenied && access.isExpired),
+    };
   }
 
   private findUserEnrollment(user: any, courseId: string) {
@@ -839,7 +1030,9 @@ export class CoursesService {
     if (userId) {
       currentUser = await this.userModel
         .findById(userId)
-        .select('course feeAccessDenied feeBlocked accessStatus accessReason')
+        .select(
+          'course feeAccessDenied feeBlocked accessStatus accessReason feeAccessReason lastAccessActionReason feeDeadline enrollmentEndDate End_Date',
+        )
         .lean();
       if (currentUser?.course) {
         currentUser.course.forEach((c: any) => {
@@ -867,9 +1060,10 @@ export class CoursesService {
           this.getCourseLedgerEntry(ledgerMap, courseIdStr),
         );
         const purchased = access.hasAccess;
-        const feeBlocked = Boolean(userCourse && access.feeBlocked);
-        const accessReason =
-          userCourse && !access.hasAccess ? access.accessReason : null;
+        const accessMeta = this.formatCourseAccessMetadata(
+          Boolean(userCourse),
+          access,
+        );
         const learningProgress = purchased
           ? this.summariseLearningProgress(c, userCourse)
           : null;
@@ -898,8 +1092,7 @@ export class CoursesService {
           chapterCount: safeChapters.length,
           chapters: safeChapters,
           purchased,
-          feeBlocked,
-          accessReason,
+          ...accessMeta,
           learningProgress,
         };
         return this.signCourseImages(mapped, true);
@@ -960,6 +1153,10 @@ export class CoursesService {
           this.getCourseLedgerEntry(ledgerMap, courseIdStr),
         );
         const purchased = access.hasAccess;
+        const accessMeta = this.formatCourseAccessMetadata(
+          Boolean(enrollment),
+          access,
+        );
         const learningProgress =
           purchased && enrollment
             ? this.summariseLearningProgress(course, enrollment)
@@ -970,8 +1167,7 @@ export class CoursesService {
           ? {
               ...courseObj,
               purchased: true,
-              feeBlocked: false,
-              accessReason: null,
+              ...accessMeta,
               learningProgress,
             }
           : {
@@ -985,8 +1181,7 @@ export class CoursesService {
                 locked: true,
               })),
               purchased: false,
-              feeBlocked: access.feeBlocked,
-              accessReason: access.accessReason,
+              ...accessMeta,
               learningProgress: null,
             };
         return this.signCourseImages(mapped, true);
@@ -1053,14 +1248,17 @@ export class CoursesService {
           watchedClasses += learningProgress.watchedClasses;
         }
 
+        const accessMeta = this.formatCourseAccessMetadata(
+          Boolean(enrollment),
+          access,
+        );
         const mapped = {
           _id: course._id,
           name: course.name,
           coverImage: course.coverImage || (course as any).image,
           type: course.type,
           purchased: access.hasAccess,
-          feeBlocked: access.feeBlocked,
-          accessReason: access.hasAccess ? null : access.accessReason,
+          ...accessMeta,
           learningProgress,
         };
         return this.signCourseImages(mapped, true);
@@ -1151,9 +1349,10 @@ export class CoursesService {
       this.getCourseLedgerEntry(ledgerMap, courseIdStr),
     );
     const purchased = Boolean(user && access.hasAccess);
-    const feeBlocked = Boolean(user && enrollment && access.feeBlocked);
-    const accessReason =
-      user && enrollment && !access.hasAccess ? access.accessReason : null;
+    const accessMeta = this.formatCourseAccessMetadata(
+      Boolean(user && enrollment),
+      access,
+    );
 
     const courseObj = course.toObject();
     const learningProgress =
@@ -1245,15 +1444,13 @@ export class CoursesService {
     const formattedCourse = await this.signCourseImages({
       ...courseObj,
       purchased,
-      feeBlocked,
-      accessReason,
+      ...accessMeta,
       learningProgress,
     });
 
     return {
       purchased,
-      feeBlocked,
-      accessReason,
+      ...accessMeta,
 
       course: formattedCourse,
     };
@@ -1282,9 +1479,10 @@ export class CoursesService {
       this.getCourseLedgerEntry(ledgerMap, courseId),
     );
     const purchased = Boolean(user && access.hasAccess);
-    const feeBlocked = Boolean(user && enrollment && access.feeBlocked);
-    const accessReason =
-      user && enrollment && !access.hasAccess ? access.accessReason : null;
+    const accessMeta = this.formatCourseAccessMetadata(
+      Boolean(user && enrollment),
+      access,
+    );
     const learningProgress =
       purchased && enrollment
         ? this.summariseLearningProgress(course, enrollment)
@@ -1396,9 +1594,7 @@ export class CoursesService {
 
       purchased,
 
-      feeBlocked,
-
-      accessReason,
+      ...accessMeta,
 
       learningProgress,
 
@@ -1408,9 +1604,7 @@ export class CoursesService {
     return {
       purchased,
 
-      feeBlocked,
-
-      accessReason,
+      ...accessMeta,
 
       course: formattedCourse,
 
@@ -1456,9 +1650,10 @@ export class CoursesService {
       this.getCourseLedgerEntry(ledgerMap, courseIdStr),
     );
     const purchased = Boolean(user && access.hasAccess);
-    const feeBlocked = Boolean(user && enrollment && access.feeBlocked);
-    const accessReason =
-      user && enrollment && !access.hasAccess ? access.accessReason : null;
+    const accessMeta = this.formatCourseAccessMetadata(
+      Boolean(user && enrollment),
+      access,
+    );
 
     const isRecording =
       String(course.type || '')
@@ -1532,13 +1727,11 @@ export class CoursesService {
 
     return {
       purchased,
-      feeBlocked,
-      accessReason,
+      ...accessMeta,
       course: {
         ...formattedCourse,
         purchased,
-        feeBlocked,
-        accessReason,
+        ...accessMeta,
       },
       chapter: formattedCourse.chapters[0],
       classes: formattedCourse.chapters[0].classes,
@@ -1606,9 +1799,10 @@ export class CoursesService {
       this.getCourseLedgerEntry(ledgerMap, courseIdStr),
     );
     const purchased = access.hasAccess;
-    const feeBlocked = Boolean(enrollment && access.feeBlocked);
-    const accessReason =
-      enrollment && !access.hasAccess ? access.accessReason : null;
+    const accessMeta = this.formatCourseAccessMetadata(
+      Boolean(enrollment),
+      access,
+    );
 
     const isRecording =
       String(course.type || '')
@@ -1702,8 +1896,7 @@ export class CoursesService {
 
     return {
       purchased,
-      feeBlocked,
-      accessReason,
+      ...accessMeta,
       isFreePreview: !purchased && isUnlocked,
 
       course: {

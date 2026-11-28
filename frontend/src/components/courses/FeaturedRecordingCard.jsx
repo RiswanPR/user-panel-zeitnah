@@ -14,6 +14,7 @@ import OptimizedImage from "../ui/OptimizedImage";
 import CourseTypeBadge from "./CourseTypeBadge";
 import CourseEnquiryModal from "./CourseEnquiryModal";
 import CourseCoverFallback from "./CourseCoverFallback";
+import CourseHoldNotice from "./CourseHoldNotice";
 import ZeitnahZMotif from "./ZeitnahZMotif";
 import ZeitnahTopographyPattern from "./ZeitnahTopographyPattern";
 import { getUploadUrl } from "../../utils/courseUi";
@@ -187,6 +188,11 @@ const FeaturedRecordingCard = memo(function FeaturedRecordingCard({ course }) {
                   "Master advanced modular concepts and production architecture with comprehensive hands-on instruction."}
               </p>
             </div>
+
+            {/* Access Hold Notice if enrolled course has fee/expired hold */}
+            {!purchased && (course.feeBlocked || course.isExpired) && (
+              <CourseHoldNotice course={course} variant="card" />
+            )}
 
             {/* Progress section if enrolled */}
             {purchased && (
