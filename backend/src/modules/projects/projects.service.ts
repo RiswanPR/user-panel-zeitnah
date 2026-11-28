@@ -1,5 +1,6 @@
 import {
   Injectable,
+  BadRequestException,
   NotFoundException,
   ForbiddenException,
   Logger,
@@ -18,31 +19,9 @@ import { SkillsService } from '../skills/skills.service';
 import { ProofSourceType } from '../skills/schemas/skill-proof.schema';
 import { MatchingService } from '../matching/matching.service';
 import { CareerIntelligenceService } from '../career-intelligence/career-intelligence.service';
+import { CreateProjectDto, UpdateProjectDto } from './dto/project.dto';
 
-export interface CreateProjectDto {
-  title: string;
-  description?: string;
-  skills?: string[];
-  role?: string;
-  projectType?: string;
-  infrastructureSector?: string;
-  location?: string;
-  responsibilities?: string;
-  softwareUsed?: string[];
-  startDate: string | Date;
-  endDate?: string | Date | null;
-  links?: {
-    githubUrl?: string;
-    liveDemoUrl?: string;
-    externalUrl?: string;
-  };
-  media?: string[];
-  organizationId?: string;
-  featured?: boolean;
-  visibility?: ProjectVisibility;
-}
-
-export interface UpdateProjectDto extends Partial<CreateProjectDto> {}
+export { CreateProjectDto, UpdateProjectDto };
 
 @Injectable()
 export class ProjectsService {
@@ -80,6 +59,9 @@ export class ProjectsService {
   }
 
   async getUserProjects(userId: string, isOwner = false) {
+    if (!Types.ObjectId.isValid(userId)) {
+      throw new BadRequestException('Invalid user ID');
+    }
     const userObjId = new Types.ObjectId(userId);
     const filter: Record<string, any> = { ownerId: userObjId };
     if (!isOwner) {
@@ -93,6 +75,9 @@ export class ProjectsService {
   }
 
   async createProject(userId: string, dto: CreateProjectDto) {
+    if (!Types.ObjectId.isValid(userId)) {
+      throw new BadRequestException('Invalid user ID');
+    }
     const userObjId = new Types.ObjectId(userId);
 
     const project = await this.projectModel.create({

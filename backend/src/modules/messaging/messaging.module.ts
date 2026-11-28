@@ -28,6 +28,8 @@ import { MessagesGateway } from './messages.gateway';
     JwtModule.registerAsync({
       useFactory: () => ({
         secret: resolveJwtSecrets().accessSecret,
+        signOptions: { algorithm: 'HS256' },
+        verifyOptions: { algorithms: ['HS256'] },
       }),
     }),
     MongooseModule.forFeature([

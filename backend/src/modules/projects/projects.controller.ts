@@ -9,12 +9,11 @@ import {
   Req,
   UseGuards,
 } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
-import {
-  ProjectsService,
-  CreateProjectDto,
-  UpdateProjectDto,
-} from './projects.service';
+import { OptionalJwtAuthGuard } from '../../common/guards/optional-jwt-auth.guard';
+import { ProjectsService } from './projects.service';
+import { CreateProjectDto, UpdateProjectDto } from './dto/project.dto';
 
 @Controller('projects')
 export class ProjectsController {
@@ -49,9 +48,13 @@ export class ProjectsController {
   }
 
   @Get('user/:userId')
+  @UseGuards(OptionalJwtAuthGuard)
+  @Throttle({ default: { limit: 60, ttl: 60000 } })
   async getUserProjects(@Param('userId') userId: string, @Req() req: any) {
     const currentUserId = req.user?.userId;
-    const isOwner = Boolean(currentUserId && currentUserId === userId);
+    const isOwner = Boolean(
+      currentUserId && String(currentUserId) === String(userId),
+    );
     return this.projectsService.getUserProjects(userId, isOwner);
   }
 }

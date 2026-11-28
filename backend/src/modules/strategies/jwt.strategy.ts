@@ -46,6 +46,9 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
 
       // ENV JWT SECRET
       secretOrKey: accessSecret,
+
+      // PIN SYMMETRIC ALGORITHM
+      algorithms: ['HS256'],
     });
   }
 

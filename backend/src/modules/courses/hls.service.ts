@@ -195,13 +195,43 @@ export class HlsService {
 
   private resolvePlaylistChildKey(folderPrefix: string, uri: string): string {
     const cleanUri = uri.trim();
-    if (/^https?:\/\//i.test(cleanUri)) {
-      return cleanUri;
+    if (!cleanUri || cleanUri.includes('\0') || cleanUri.includes('\\')) {
+      throw new BadRequestException('Invalid playlist child path');
     }
-    if (cleanUri.startsWith('/')) {
-      return path.posix.normalize(cleanUri.replace(/^\/+/, ''));
+
+    let decoded = cleanUri;
+    try {
+      decoded = decodeURIComponent(cleanUri);
+    } catch {
+      throw new BadRequestException('Malformed playlist child path');
     }
-    return path.posix.normalize(folderPrefix + cleanUri);
+
+    if (
+      decoded.includes('\0') ||
+      decoded.includes('\\') ||
+      /^[a-z][a-z0-9+.-]*:/i.test(cleanUri) ||
+      /^[a-z][a-z0-9+.-]*:/i.test(decoded)
+    ) {
+      throw new BadRequestException('Unsupported external or scheme playlist URI');
+    }
+
+    const strippedLead = decoded.replace(/^\/+/, '');
+    const resolved = decoded.startsWith('/')
+      ? path.posix.normalize(strippedLead)
+      : path.posix.normalize(folderPrefix + strippedLead);
+
+    if (
+      !resolved ||
+      resolved === '.' ||
+      resolved === '..' ||
+      resolved.startsWith('../') ||
+      resolved.includes('/../') ||
+      (folderPrefix && !resolved.startsWith(folderPrefix))
+    ) {
+      throw new BadRequestException('Playlist URI escapes course media prefix');
+    }
+
+    return resolved;
   }
 
   private isPlaylistManifestPath(target: string): boolean {

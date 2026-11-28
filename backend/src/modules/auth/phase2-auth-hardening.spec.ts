@@ -156,7 +156,10 @@ describe('Phase 2 Auth Concurrency, Grace Window, Role Enum & CSRF Hardening', (
       await expect(authService.refreshToken(oldRefreshToken)).rejects.toThrow(
         UnauthorizedException,
       );
-      expect(userModel.updateOne).not.toHaveBeenCalled();
+      expect(userModel.updateOne).toHaveBeenCalledWith(
+        { _id: userId },
+        { $pull: { devices: { deviceId: 'dev-grace' } } },
+      );
     });
 
     it('accepts previousRefreshToken within 15s of tokenRotatedAt', async () => {

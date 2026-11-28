@@ -7,6 +7,10 @@ import {
   Inject,
   forwardRef,
 } from '@nestjs/common';
+import {
+  MESSAGING_ATTACHMENT_MIME_TYPES,
+  validateUploadedFile,
+} from '../../common/utils/file-validation.util';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import {
@@ -1786,28 +1790,30 @@ export class MessagingService {
    * Upload message attachment to S3 storage with presigned / permanent URL.
    */
   async uploadAttachment(userId: string, file: Express.Multer.File) {
-    if (!file) {
-      throw new BadRequestException('File is required');
-    }
-    const MAX_SIZE = 25 * 1024 * 1024; // 25MB
-    if (file.size > MAX_SIZE) {
-      throw new BadRequestException('Attachment size exceeds 25MB limit.');
-    }
+    const validated = validateUploadedFile(file, {
+      allowedMimeTypes: MESSAGING_ATTACHMENT_MIME_TYPES,
+      maxBytes: 25 * 1024 * 1024,
+      label: 'Attachment',
+    });
+
     const userObjId = this.toObjectId(userId);
     const user = await this.userModel.findById(userObjId).lean();
     if (!user) {
       throw new NotFoundException('User not found');
     }
 
-    const cleanName = (file.originalname || 'attachment')
-      .replace(/[^a-zA-Z0-9._-]/g, '_')
-      .slice(-80);
+    const baseName = validated.sanitizedOriginalName
+      .replace(/\.[^.]+$/, '')
+      .slice(-60) || 'attachment';
+    const cleanName = `${baseName}.${validated.safeExtension}`;
     const timestamp = Date.now();
     const key = `messages/attachments/${userId}/${timestamp}-${cleanName}`;
     let url = '';
 
     if (this.uploadService) {
-      await this.uploadService.uploadFile(key, file.buffer, file.mimetype);
+      await this.uploadService.uploadFile(key, file.buffer, validated.mimeType, {
+        contentDisposition: `attachment; filename="${cleanName}"`,
+      });
       if (this.signedUrlService) {
         url = await this.signedUrlService.generateSignedImageUrl(key);
       } else {
@@ -1815,16 +1821,20 @@ export class MessagingService {
         const region = process.env.AWS_REGION || 'ap-south-1';
         url = `https://${bucket}.s3.${region}.amazonaws.com/${key}`;
       }
+    } else if (process.env.NODE_ENV === 'production') {
+      throw new BadRequestException('Attachment storage service unavailable');
+    } else if (validated.mimeType.startsWith('image/')) {
+      url = `data:${validated.mimeType};base64,${file.buffer.toString('base64')}`;
     } else {
-      url = `data:${file.mimetype};base64,${file.buffer.toString('base64')}`;
+      url = key;
     }
 
-    const isImage = file.mimetype.startsWith('image/');
+    const isImage = validated.mimeType.startsWith('image/');
     return {
       url,
       name: file.originalname || cleanName,
       type: isImage ? 'image' : 'file',
-      size: file.size,
+      size: typeof file.size === 'number' ? file.size : file.buffer.length,
       key,
     };
   }

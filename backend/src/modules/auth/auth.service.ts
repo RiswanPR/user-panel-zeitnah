@@ -5,6 +5,8 @@ import {
   BadRequestException,
   NotFoundException,
   Optional,
+  HttpException,
+  HttpStatus,
 } from '@nestjs/common';
 
 import { InjectModel } from '@nestjs/mongoose';
@@ -25,6 +27,7 @@ import { ResendEmailProvider } from '../../common/email/resend-email.provider';
 import { isReservedDocumentationDomain } from '../../common/utils/email-validation.util';
 import { normalizeCanonicalPrimaryRole } from '../../common/utils/role-normalization.util';
 import { resolveJwtSecrets } from './jwt-secrets.util';
+import { emitSessionRevoked } from '../../common/events/session-revocation.bus';
 import {
   generateOtpEmailHtml,
   generateOtpEmailText,
@@ -573,6 +576,7 @@ export class AuthService {
     const accessToken = this.jwtService.sign(
       { ...basePayload, tokenType: 'access' },
       {
+        algorithm: 'HS256',
         secret: this.accessTokenSecret,
         expiresIn: this.accessTokenExpiresIn,
       },
@@ -581,6 +585,7 @@ export class AuthService {
     const refreshToken = this.jwtService.sign(
       { jti: crypto.randomUUID(), ...basePayload, tokenType: 'refresh' },
       {
+        algorithm: 'HS256',
         secret: this.refreshTokenSecret,
         expiresIn: this.refreshTokenExpiresIn,
       },
@@ -601,6 +606,46 @@ export class AuthService {
 
   private hashRefreshToken(token: string): string {
     return `sha256:${crypto.createHash('sha256').update(token).digest('hex')}`;
+  }
+
+  private readonly otpSendWindow = new Map<string, number[]>();
+
+  private enforceOtpSendQuota(email: string, ip?: string): void {
+    const now = Date.now();
+    const WINDOW_MS = 15 * 60 * 1000;
+    const MAX_PER_EMAIL = 5;
+    const MAX_PER_IP = 15;
+
+    const pruneAndCheck = (bucketKey: string, limit: number) => {
+      const prev = this.otpSendWindow.get(bucketKey) || [];
+      const recent = prev.filter((ts) => now - ts < WINDOW_MS);
+      if (recent.length >= limit) {
+        this.otpSendWindow.set(bucketKey, recent);
+        throw new HttpException(
+          'Too many OTP requests. Please wait before requesting another code.',
+          HttpStatus.TOO_MANY_REQUESTS,
+        );
+      }
+      recent.push(now);
+      this.otpSendWindow.set(bucketKey, recent);
+    };
+
+    if (email) {
+      pruneAndCheck(`email:${email}`, MAX_PER_EMAIL);
+    }
+    if (ip && ip !== 'unknown') {
+      pruneAndCheck(`ip:${ip}`, MAX_PER_IP);
+    }
+
+    // Keep map bounded against cardinality floods
+    if (this.otpSendWindow.size > 5000) {
+      for (const [k, timestamps] of this.otpSendWindow.entries()) {
+        const recent = timestamps.filter((ts) => now - ts < WINDOW_MS);
+        if (recent.length === 0) {
+          this.otpSendWindow.delete(k);
+        }
+      }
+    }
   }
 
   private async verifyRefreshTokenHash(
@@ -725,8 +770,9 @@ export class AuthService {
   // REGISTER SEND OTP
   // ==================================================
 
-  async registerSendOtp(data: RegisterSendOtpDto) {
+  async registerSendOtp(data: RegisterSendOtpDto, ip?: string) {
     const email = (data.email || '').trim().toLowerCase();
+    this.enforceOtpSendQuota(email, ip);
     if (
       isReservedDocumentationDomain(email) &&
       process.env.NODE_ENV !== 'test' &&
@@ -741,7 +787,11 @@ export class AuthService {
     });
 
     if (user && user.account_Status?.isVerified) {
-      throw new BadRequestException('Email already registered');
+      this.logAuthEvent('REGISTER_OTP_EXISTING_VERIFIED', { email });
+      return {
+        message: 'OTP sent successfully',
+        email: data.email,
+      };
     }
 
     // Generate OTP
@@ -1117,8 +1167,9 @@ export class AuthService {
   // LOGIN SEND OTP
   // ==================================================
 
-  async loginSendOtp(email: string) {
+  async loginSendOtp(email: string, ip?: string) {
     const cleanEmail = email ? email.trim().toLowerCase() : email;
+    this.enforceOtpSendQuota(cleanEmail, ip);
     if (
       isReservedDocumentationDomain(cleanEmail) &&
       process.env.NODE_ENV !== 'test' &&
@@ -1207,11 +1258,10 @@ export class AuthService {
         }
       }
 
-      if (Number(user.otpAttempts || 0) > 0) {
-        user.otpAttempts = 0;
-        await this.userModel.updateOne(
-          { _id: user._id },
-          { $set: { otpAttempts: 0 } },
+      if (Number(user.otpAttempts || 0) >= 5) {
+        this.logAuthEvent('APP_REVIEW_OTP_LOCKED', { email: cleanEmail });
+        throw new UnauthorizedException(
+          'Too many invalid OTP attempts. Account OTP verification is temporarily locked.',
         );
       }
 
@@ -1667,6 +1717,7 @@ export class AuthService {
     try {
       payload = this.jwtService.verify<RefreshTokenPayload>(refreshToken, {
         secret: this.refreshTokenSecret,
+        algorithms: ['HS256'],
       });
     } catch {
       this.logAuthEvent('REFRESH_TOKEN_INVALID', {
@@ -1727,6 +1778,12 @@ export class AuthService {
         { $pull: { devices: { deviceId: payload.deviceId } } },
       );
 
+      emitSessionRevoked({
+        userId: String(payload.userId),
+        deviceId: String(payload.deviceId),
+        reason: 'refresh_token_expired',
+      });
+
       this.logAuthEvent('REFRESH_TOKEN_EXPIRED', {
         userId: payload.userId,
         deviceId: payload.deviceId,
@@ -1755,10 +1812,20 @@ export class AuthService {
     }
 
     if (!isCurrentValid && !isPreviousValid) {
-      this.logAuthEvent('REFRESH_TOKEN_MISMATCH', {
+      // Refresh reuse / mismatch beyond grace window: revoke the compromised device session immediately
+      await this.userModel.updateOne(
+        { _id: user._id },
+        { $pull: { devices: { deviceId: payload.deviceId } } },
+      );
+      emitSessionRevoked({
+        userId: String(payload.userId),
+        deviceId: String(payload.deviceId),
+        reason: 'refresh_token_reuse_or_mismatch',
+      });
+      this.logAuthEvent('REFRESH_TOKEN_MISMATCH_REVOKED', {
         userId: payload.userId,
         deviceId: payload.deviceId,
-        reason: 'Refresh token hash does not match current or previous',
+        reason: 'Refresh token hash does not match current or grace window',
       });
       throw new UnauthorizedException('Invalid refresh token');
     }
@@ -1964,6 +2031,12 @@ export class AuthService {
       { $pull: { devices: { deviceId } } },
     );
 
+    emitSessionRevoked({
+      userId: String(user._id),
+      deviceId: String(deviceId),
+      reason: 'session_revoked',
+    });
+
     await this.auditLogsService.record({
       actor: user._id,
       action: 'SESSION_REVOKED',
@@ -1997,6 +2070,7 @@ export class AuthService {
           refreshToken,
           {
             secret: this.refreshTokenSecret,
+            algorithms: ['HS256'],
             ignoreExpiration: true,
           },
         );
@@ -2034,6 +2108,12 @@ export class AuthService {
         { _id: user._id },
         { $pull: { devices: { deviceId: targetDeviceId } } },
       );
+
+      emitSessionRevoked({
+        userId: String(user._id),
+        deviceId: String(targetDeviceId),
+        reason: 'user_logout',
+      });
     }
 
     await this.auditLogsService.record({

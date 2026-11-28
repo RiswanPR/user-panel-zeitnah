@@ -12,6 +12,10 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 
+import { Throttle } from '@nestjs/throttler';
+import { getTrustedClientIp } from '../../config/proxy.config';
+import { getAllowedOrigins } from '../../config/cors.config';
+
 import { CoursesService } from './courses.service';
 import { GetCoursesDto } from './dto/get-courses.dto';
 import { UpdateClassProgressDto } from './dto/update-class-progress.dto';
@@ -27,12 +31,13 @@ import { OptionalJwtAuthGuard } from '../../common/guards/optional-jwt-auth.guar
 
 @Controller('courses')
 export class CoursesController {
-  constructor(private readonly coursesService: CoursesService) {}
+  constructor(private readonly coursesService: CoursesService) { }
 
   // =====================
   // GLOBAL SEARCH
   // =====================
 
+  @Throttle({ default: { limit: 30, ttl: 60000 } })
   @Get('global-search')
   globalSearch(@Query('q') query: string) {
     if (!query) return { results: [] };
@@ -183,21 +188,64 @@ export class CoursesController {
   // SECURE VIDEO PLAYBACK
   // =====================
 
+  private isAllowedApiHost(hostHeader: string): boolean {
+    const trimmed = hostHeader.trim().toLowerCase();
+    if (!/^[a-z0-9.-]+(?::\d{1,5})?$/i.test(trimmed)) {
+      return false;
+    }
+    const hostname = trimmed.split(':')[0];
+    if (
+      hostname === 'localhost' ||
+      hostname === '127.0.0.1' ||
+      hostname === 'zeitnah.com' ||
+      hostname === 'zeitnahacademy.com' ||
+      hostname.endsWith('.zeitnah.com') ||
+      hostname.endsWith('.zeitnahacademy.com') ||
+      (process.env.NODE_ENV === 'test' && hostname.endsWith('.zeitnah.test'))
+    ) {
+      return true;
+    }
+
+    const candidates = [
+      ...getAllowedOrigins(),
+      process.env.API_PUBLIC_URL || '',
+      process.env.BACKEND_PUBLIC_URL || '',
+      process.env.API_URL || '',
+    ];
+    for (const candidate of candidates) {
+      if (!candidate) continue;
+      try {
+        const parsed = new URL(candidate);
+        if (
+          parsed.host.toLowerCase() === trimmed ||
+          parsed.hostname.toLowerCase() === hostname
+        ) {
+          return true;
+        }
+      } catch {
+        // Ignore invalid env URL entries
+      }
+    }
+    return false;
+  }
+
   private extractRequestApiBaseUrl(req: any): string | undefined {
     const host =
       (typeof req?.get === 'function' ? req.get('host') : undefined) ||
       req?.headers?.host;
-    if (!host || typeof host !== 'string') {
+    if (!host || typeof host !== 'string' || !this.isAllowedApiHost(host)) {
       return undefined;
     }
     const forwardedProto = req?.headers?.['x-forwarded-proto'];
-    const protocol =
+    const rawProto =
       typeof forwardedProto === 'string' && forwardedProto.trim()
-        ? forwardedProto.split(',')[0].trim()
-        : req?.protocol || 'https';
-    return `${protocol}://${host}/api`;
+        ? forwardedProto.split(',')[0].trim().toLowerCase()
+        : String(req?.protocol || 'https').toLowerCase();
+    const protocol = rawProto === 'http' || rawProto === 'https' ? rawProto : 'https';
+    return `${protocol}://${host.trim()}/api`;
   }
 
+  @Throttle({ default: { limit: 30, ttl: 60000 } })
   @UseGuards(JwtAuthGuard)
   @Get('video/:classId')
   getSecureVideoPlayback(
@@ -214,6 +262,7 @@ export class CoursesController {
     );
   }
 
+  @Throttle({ default: { limit: 120, ttl: 60000 } })
   @UseGuards(OptionalJwtAuthGuard)
   @Get('video/:classId/playlist.m3u8')
   @Header('Content-Type', 'application/vnd.apple.mpegurl')
@@ -267,7 +316,7 @@ export class CoursesController {
     if (!userId) {
       throw new UnauthorizedException('Authentication required');
     }
-    const ipAddress = req.ip || req.headers['x-forwarded-for'] || 'unknown';
+    const ipAddress = getTrustedClientIp(req);
     const userAgent = req.headers['user-agent'] || 'unknown';
     const deviceId = body?.deviceId || req.user?.deviceId;
 

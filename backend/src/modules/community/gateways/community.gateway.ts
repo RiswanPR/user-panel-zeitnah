@@ -7,12 +7,19 @@ import {
   MessageBody,
   ConnectedSocket,
 } from '@nestjs/websockets';
-import { Optional } from '@nestjs/common';
+import { Optional, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
+import { InjectModel } from '@nestjs/mongoose';
 import { Server, Socket } from 'socket.io';
 import { JwtService } from '@nestjs/jwt';
-import { Types } from 'mongoose';
+import { Model, Types } from 'mongoose';
 import { socketCorsConfig } from '../../../config/cors.config';
 import { CoursesService } from '../../courses/courses.service';
+import { User, UserDocument } from '../../auth/schemas/user.schema';
+import { onSessionRevoked } from '../../../common/events/session-revocation.bus';
+import {
+  verifyAndValidateSocketUser,
+  disconnectRevokedSockets,
+} from '../../../common/utils/socket-auth.util';
 
 @WebSocketGateway({
   cors: socketCorsConfig,
@@ -20,7 +27,7 @@ import { CoursesService } from '../../courses/courses.service';
   path: '/api/socket.io/',
 })
 export class CommunityGateway
-  implements OnGatewayConnection, OnGatewayDisconnect
+  implements OnGatewayConnection, OnGatewayDisconnect, OnModuleInit, OnModuleDestroy
 {
   @WebSocketServer()
   server: Server;
@@ -28,11 +35,25 @@ export class CommunityGateway
   private static readonly MAX_EMIT_CACHE_SIZE = 1000;
   private static readonly EMIT_THROTTLE_MS = 1000;
   private static readonly EMIT_TTL_MS = 10000;
+  private unsubscribeRevocation?: () => void;
 
   constructor(
     private readonly jwtService: JwtService,
     @Optional() private readonly coursesService?: CoursesService,
+    @Optional()
+    @InjectModel(User.name)
+    private readonly userModel?: Model<UserDocument>,
   ) {}
+
+  onModuleInit() {
+    this.unsubscribeRevocation = onSessionRevoked((event) => {
+      disconnectRevokedSockets(this.server, event);
+    });
+  }
+
+  onModuleDestroy() {
+    this.unsubscribeRevocation?.();
+  }
 
   async handleConnection(client: Socket) {
     try {
@@ -45,24 +66,19 @@ export class CommunityGateway
         return;
       }
 
-      const payload = this.jwtService.verify(token);
-      if (payload?.tokenType && payload.tokenType !== 'access') {
+      const authResult = await verifyAndValidateSocketUser({
+        client,
+        token,
+        jwtService: this.jwtService,
+        userModel: this.userModel,
+      });
+      if (!authResult) {
         client.disconnect();
         return;
       }
-
-      const userId =
-        payload?.userId || payload?._id || payload?.id || payload?.sub;
-      if (!userId) {
-        client.disconnect();
-        return;
-      }
-
-      client.data.user = payload;
-      client.data.userId = String(userId);
 
       // Join user's personal room for direct notifications
-      await client.join(`user_${String(userId)}`);
+      await client.join(`user_${authResult.userId}`);
     } catch {
       client.disconnect();
     }

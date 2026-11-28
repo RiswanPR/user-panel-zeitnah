@@ -1,5 +1,6 @@
 import {
   Injectable,
+  BadRequestException,
   NotFoundException,
   ConflictException,
   OnModuleInit,
@@ -309,10 +310,17 @@ export class SkillsService implements OnModuleInit {
   /**
    * Get user skills populated with skill details and proof
    */
-  async getUserSkills(userId: string) {
+  async getUserSkills(userId: string, includePrivate = true) {
+    if (!Types.ObjectId.isValid(userId)) {
+      throw new BadRequestException('Invalid user ID');
+    }
     const userObjId = new Types.ObjectId(userId);
+    const skillFilter: Record<string, any> = { userId: userObjId };
+    if (!includePrivate) {
+      skillFilter.visibility = SkillVisibility.PUBLIC;
+    }
     const userSkills = await this.userSkillModel
-      .find({ userId: userObjId })
+      .find(skillFilter)
       .populate('skillId', 'name slug category')
       .lean();
 
@@ -417,6 +425,9 @@ export class SkillsService implements OnModuleInit {
    * Remove a skill from user profile
    */
   async removeUserSkill(userId: string, userSkillId: string) {
+    if (!Types.ObjectId.isValid(userId) || !Types.ObjectId.isValid(userSkillId)) {
+      throw new BadRequestException('Invalid ID');
+    }
     const userObjId = new Types.ObjectId(userId);
     await this.userSkillModel.deleteOne({
       _id: new Types.ObjectId(userSkillId),

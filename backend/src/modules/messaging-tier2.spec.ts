@@ -478,7 +478,7 @@ describe('Messaging Tier 2 — Intelligence, Saved & Pinned Messages, and Search
         originalname: 'Project Blueprint <2026>?.pdf',
         mimetype: 'application/pdf',
         size: 5 * 1024 * 1024,
-        buffer: Buffer.from('PDF_SAMPLE'),
+        buffer: Buffer.from('%PDF-1.4\nPDF_SAMPLE'),
       };
 
       const res = await messagingService.uploadAttachment(userAId, validFile);

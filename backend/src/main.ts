@@ -19,9 +19,9 @@ async function bootstrap(): Promise<void> {
   const expressApp = app.getHttpAdapter().getInstance() as Express;
   expressApp.set('trust proxy', getTrustProxyConfig());
 
-  // INCREASE BODY PARSER PAYLOAD SIZE LIMIT (FIX HTTP 413)
-  app.use(express.json({ limit: '50mb' }));
-  app.use(express.urlencoded({ limit: '50mb', extended: true }));
+  // BOUND JSON/URLENCODED BODY PAYLOAD SIZE LIMIT (uploads use streaming multipart)
+  app.use(express.json({ limit: '2mb' }));
+  app.use(express.urlencoded({ limit: '2mb', extended: true }));
 
   // COOKIE PARSER
   app.use(cookieParser());
@@ -104,15 +104,20 @@ async function bootstrap(): Promise<void> {
   // GLOBAL EXCEPTION FILTER
   app.useGlobalFilters(new GlobalExceptionFilter());
 
-  // SWAGGER
-  const config = new DocumentBuilder()
-    .setTitle('Zeitnah LMS Platform API')
-    .setDescription('Zeitnah LMS Platform API documentation')
-    .setVersion('1.0')
-    .addBearerAuth()
-    .build();
-  const document = SwaggerModule.createDocument(app, config);
-  SwaggerModule.setup('api/docs', app, document);
+  // SWAGGER (disabled in production unless explicitly enabled for internal audit)
+  if (
+    process.env.NODE_ENV !== 'production' ||
+    process.env.ENABLE_SWAGGER_DOCS === 'true'
+  ) {
+    const config = new DocumentBuilder()
+      .setTitle('Zeitnah LMS Platform API')
+      .setDescription('Zeitnah LMS Platform API documentation')
+      .setVersion('1.0')
+      .addBearerAuth()
+      .build();
+    const document = SwaggerModule.createDocument(app, config);
+    SwaggerModule.setup('api/docs', app, document);
+  }
 
   // CORS ALLOWLIST (Web + Capacitor Native Mobile + Local Dev)
   app.enableCors({

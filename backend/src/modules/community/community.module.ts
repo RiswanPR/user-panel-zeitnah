@@ -201,6 +201,8 @@ import { User, UserSchema } from '../auth/schemas/user.schema';
     JwtModule.registerAsync({
       useFactory: () => ({
         secret: resolveJwtSecrets().accessSecret,
+        signOptions: { algorithm: 'HS256' },
+        verifyOptions: { algorithms: ['HS256'] },
       }),
     }),
   ],

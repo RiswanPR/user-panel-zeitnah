@@ -36,8 +36,12 @@ import { AwsModule } from '../../common/aws/aws.module';
         return {
           secret: accessSecret,
           signOptions: {
+            algorithm: 'HS256',
             expiresIn: (process.env.JWT_ACCESS_EXPIRES_IN ||
               '15m') as StringValue,
+          },
+          verifyOptions: {
+            algorithms: ['HS256'],
           },
         };
       },

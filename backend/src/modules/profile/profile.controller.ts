@@ -136,8 +136,13 @@ export class ProfileController {
    * Public student profile page resolver (/profile/u/:username).
    */
   @Get('u/:username')
-  async getPublicProfile(@Param('username') username: string) {
-    return this.profileService.getPublicProfile(username);
+  @UseGuards(OptionalJwtAuthGuard)
+  @Throttle({ default: { limit: 60, ttl: 60000 } })
+  async getPublicProfile(@Param('username') username: string, @Req() req?: any) {
+    const requesterId = req?.user?.userId;
+    return requesterId
+      ? this.profileService.getPublicProfile(username, requesterId)
+      : this.profileService.getPublicProfile(username);
   }
 
   // =========================================================================

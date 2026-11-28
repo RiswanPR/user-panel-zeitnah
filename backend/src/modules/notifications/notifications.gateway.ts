@@ -8,9 +8,17 @@ import {
   ConnectedSocket,
 } from '@nestjs/websockets';
 import { Server, Socket } from 'socket.io';
-import { Logger } from '@nestjs/common';
+import { Logger, Optional, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
+import { InjectModel } from '@nestjs/mongoose';
+import { Model } from 'mongoose';
 import { JwtService } from '@nestjs/jwt';
 import { socketCorsConfig } from '../../config/cors.config';
+import { User, UserDocument } from '../auth/schemas/user.schema';
+import { onSessionRevoked } from '../../common/events/session-revocation.bus';
+import {
+  verifyAndValidateSocketUser,
+  disconnectRevokedSockets,
+} from '../../common/utils/socket-auth.util';
 
 @WebSocketGateway({
   cors: socketCorsConfig,
@@ -18,7 +26,11 @@ import { socketCorsConfig } from '../../config/cors.config';
   path: '/api/socket.io/',
 })
 export class NotificationsGateway
-  implements OnGatewayConnection, OnGatewayDisconnect
+  implements
+    OnGatewayConnection,
+    OnGatewayDisconnect,
+    OnModuleInit,
+    OnModuleDestroy
 {
   private readonly logger = new Logger(NotificationsGateway.name);
 
@@ -27,8 +39,24 @@ export class NotificationsGateway
 
   // Track connected users (userId -> set of socket IDs)
   private userSockets: Map<string, Set<string>> = new Map();
+  private unsubscribeRevocation?: () => void;
 
-  constructor(private readonly jwtService: JwtService) {}
+  constructor(
+    private readonly jwtService: JwtService,
+    @Optional()
+    @InjectModel(User.name)
+    private readonly userModel?: Model<UserDocument>,
+  ) {}
+
+  onModuleInit() {
+    this.unsubscribeRevocation = onSessionRevoked((event) => {
+      disconnectRevokedSockets(this.server, event);
+    });
+  }
+
+  onModuleDestroy() {
+    this.unsubscribeRevocation?.();
+  }
 
   async handleConnection(client: Socket) {
     try {
@@ -45,26 +73,20 @@ export class NotificationsGateway
         return;
       }
 
-      const payload = this.jwtService.verify(token);
-      if (payload?.tokenType && payload.tokenType !== 'access') {
+      const authResult = await verifyAndValidateSocketUser({
+        client,
+        token,
+        jwtService: this.jwtService,
+        userModel: this.userModel,
+      });
+      if (!authResult) {
         this.logger.warn(
-          `Rejected non-access token for notification socket: ${client.id}`,
+          `Invalid or revoked session for notification socket: ${client.id}`,
         );
         client.disconnect();
         return;
       }
-      const userId = payload.userId || payload._id || payload.id || payload.sub;
-
-      if (!userId) {
-        this.logger.warn(
-          `Invalid token payload for notification socket: ${client.id}`,
-        );
-        client.disconnect();
-        return;
-      }
-
-      client.data.userId = userId;
-      client.data.user = payload;
+      const userId = authResult.userId;
 
       if (!this.userSockets.has(userId as string)) {
         this.userSockets.set(userId as string, new Set());

@@ -11,8 +11,10 @@ import {
   UseGuards,
   UseInterceptors,
   UploadedFile,
+  BadRequestException,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
+import { MESSAGING_ATTACHMENT_MIME_TYPES } from '../../common/utils/file-validation.util';
 import {
   ApiTags,
   ApiBearerAuth,
@@ -353,6 +355,21 @@ export class MessagingController {
   @UseInterceptors(
     FileInterceptor('file', {
       limits: { fileSize: 25 * 1024 * 1024 }, // 25MB
+      fileFilter: (_req, file, cb) => {
+        const mime = String(file.mimetype || '')
+          .split(';')[0]
+          .trim()
+          .toLowerCase();
+        if (!MESSAGING_ATTACHMENT_MIME_TYPES.includes(mime)) {
+          return cb(
+            new BadRequestException(
+              'Unsupported attachment file type.',
+            ),
+            false,
+          );
+        }
+        cb(null, true);
+      },
     }),
   )
   async uploadAttachment(

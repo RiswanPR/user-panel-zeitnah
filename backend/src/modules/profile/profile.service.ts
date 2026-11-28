@@ -33,6 +33,12 @@ import { Model, Types } from 'mongoose';
 import * as crypto from 'crypto';
 import { v4 as uuidv4 } from 'uuid';
 
+import {
+  IMAGE_MIME_TYPES,
+  IMAGE_OR_PDF_MIME_TYPES,
+  PDF_MIME_TYPES,
+  validateUploadedFile,
+} from '../../common/utils/file-validation.util';
 import { User, UserDocument } from '../auth/schemas/user.schema';
 import {
   Recommendation,
@@ -538,7 +544,7 @@ export class ProfileService {
   /**
    * Retrieves public student profile by username without exposing sensitive account fields.
    */
-  async getPublicProfile(rawUsername: string) {
+  async getPublicProfile(rawUsername: string, requesterUserId?: string) {
     const clean = String(rawUsername || '')
       .trim()
       .replace(/^@/, '');
@@ -616,6 +622,20 @@ export class ProfileService {
     }
 
     if (!user) {
+      throw new NotFoundException(
+        `Student profile not found or is no longer available.`,
+      );
+    }
+
+    const isOwner = Boolean(
+      requesterUserId && String(requesterUserId) === String(user._id),
+    );
+
+    if (
+      !isOwner &&
+      (user.profileVisibility === 'PRIVATE' ||
+        user.publicProfilePublished === false)
+    ) {
       throw new NotFoundException(
         `Student profile not found or is no longer available.`,
       );
@@ -1373,16 +1393,16 @@ export class ProfileService {
     const user = await this.userModel.findById(userId);
     if (!user) throw new UnauthorizedException('User not found');
 
-    const extension =
-      file.mimetype === 'image/png'
-        ? 'png'
-        : file.mimetype === 'image/webp'
-          ? 'webp'
-          : 'jpg';
-    const key = `profiles/${userId}-${uuidv4()}.${extension}`;
+    const validated = validateUploadedFile(file, {
+      allowedMimeTypes: IMAGE_MIME_TYPES,
+      maxBytes: 5 * 1024 * 1024,
+      label: 'Avatar image',
+    });
+
+    const key = `profiles/${userId}-${uuidv4()}.${validated.safeExtension}`;
     const oldAvatarKey = user.avatar;
 
-    await this.uploadService.uploadFile(key, file.buffer, file.mimetype);
+    await this.uploadService.uploadFile(key, file.buffer, validated.mimeType);
 
     user.avatar = key;
     const { newlyAwarded, completion } = evaluateProfileMilestones(user);
@@ -1415,16 +1435,16 @@ export class ProfileService {
     const user = await this.userModel.findById(userId);
     if (!user) throw new UnauthorizedException('User not found');
 
-    const extension =
-      file.mimetype === 'image/png'
-        ? 'png'
-        : file.mimetype === 'image/webp'
-          ? 'webp'
-          : 'jpg';
-    const key = `profiles/banners/${userId}-${uuidv4()}.${extension}`;
+    const validated = validateUploadedFile(file, {
+      allowedMimeTypes: IMAGE_MIME_TYPES,
+      maxBytes: 5 * 1024 * 1024,
+      label: 'Background image',
+    });
+
+    const key = `profiles/banners/${userId}-${uuidv4()}.${validated.safeExtension}`;
     const oldBannerKey = user.backgroundImage;
 
-    await this.uploadService.uploadFile(key, file.buffer, file.mimetype);
+    await this.uploadService.uploadFile(key, file.buffer, validated.mimeType);
 
     user.backgroundImage = key;
     const { newlyAwarded, completion } = evaluateProfileMilestones(user);
@@ -2250,6 +2270,14 @@ export class ProfileService {
       throw new NotFoundException('User profile not found');
     }
 
+    if (
+      !isOwner &&
+      (user.profileVisibility === 'PRIVATE' ||
+        user.portfolio?.published === false)
+    ) {
+      throw new ForbiddenException('This portfolio is private');
+    }
+
     // Fetch projects
     const allUserProjects = await this.projectModel
       .find({ ownerId: new Types.ObjectId(userId) })
@@ -2561,20 +2589,18 @@ export class ProfileService {
     const user = await this.userModel.findById(userId);
     if (!user) throw new NotFoundException('User not found');
 
-    if (!file) throw new BadRequestException('No resume file provided');
+    const validated = validateUploadedFile(file, {
+      allowedMimeTypes: PDF_MIME_TYPES,
+      maxBytes: 10 * 1024 * 1024,
+      label: 'Resume',
+    });
 
-    if (file.mimetype !== 'application/pdf') {
-      throw new BadRequestException('Only PDF files are permitted for resumes');
-    }
-
-    if (file.size > 10 * 1024 * 1024) {
-      throw new BadRequestException('Resume file size must not exceed 10MB');
-    }
-
-    const key = `resumes/${userId}-${uuidv4()}.pdf`;
+    const key = `resumes/${userId}-${uuidv4()}.${validated.safeExtension}`;
     const oldKey = user.portfolio?.resume?.fileKey;
 
-    await this.uploadService.uploadFile(key, file.buffer, file.mimetype);
+    await this.uploadService.uploadFile(key, file.buffer, validated.mimeType, {
+      contentDisposition: `attachment; filename="${validated.sanitizedOriginalName}"`,
+    });
 
     const signedUrl = await this.signedUrlService.generateSignedImageUrl(key);
 
@@ -2745,41 +2771,37 @@ export class ProfileService {
     const user = await this.userModel.findById(userId);
     if (!user) throw new NotFoundException('User not found');
 
-    if (!file) throw new BadRequestException('No file provided');
+    const validated = validateUploadedFile(file, {
+      allowedMimeTypes: IMAGE_OR_PDF_MIME_TYPES,
+      maxBytes: 15 * 1024 * 1024,
+      label: 'Project media',
+    });
 
-    const allowedMimes = [
-      'image/jpeg',
-      'image/png',
-      'image/webp',
-      'application/pdf',
-    ];
-    if (!allowedMimes.includes(file.mimetype)) {
-      throw new BadRequestException(
-        'Only JPG, PNG, WebP, or PDF files are permitted for project media.',
-      );
-    }
+    const key = `projects/media/${userId}-${uuidv4()}.${validated.safeExtension}`;
 
-    if (file.size > 15 * 1024 * 1024) {
-      throw new BadRequestException('Media file size must not exceed 15MB');
-    }
-
-    const ext = file.originalname.split('.').pop() || 'dat';
-    const key = `projects/media/${userId}-${uuidv4()}.${ext}`;
-
-    await this.uploadService.uploadFile(key, file.buffer, file.mimetype);
+    await this.uploadService.uploadFile(key, file.buffer, validated.mimeType, {
+      ...(validated.mimeType === 'application/pdf'
+        ? {
+            contentDisposition: `attachment; filename="${validated.sanitizedOriginalName}"`,
+          }
+        : {}),
+    });
     const signedUrl = await this.signedUrlService.generateSignedImageUrl(key);
 
     const mediaItem = {
       id: uuidv4(),
-      name: metadata.name || file.originalname,
-      mediaType: file.mimetype === 'application/pdf' ? 'pdf' : 'image',
+      name: metadata.name || validated.sanitizedOriginalName,
+      mediaType: validated.mimeType === 'application/pdf' ? 'pdf' : 'image',
       url: signedUrl,
       fileKey: key,
       caption: metadata.caption || '',
-      visibility: metadata.visibility || 'PUBLIC',
+      visibility: metadata.visibility === 'PRIVATE' ? 'PRIVATE' : 'PUBLIC',
     };
 
     if (metadata.projectId) {
+      if (!Types.ObjectId.isValid(metadata.projectId)) {
+        throw new BadRequestException('Invalid project ID');
+      }
       const project = await this.projectModel.findOne({
         _id: new Types.ObjectId(metadata.projectId),
         ownerId: user._id,
@@ -2961,15 +2983,21 @@ export class ProfileService {
 
     if (files && files.length > 0) {
       for (const f of files) {
-        const ext = f.originalname.split('.').pop() || 'dat';
-        const fileKey = `evidence/private/${userId}-${uuidv4()}.${ext}`;
-        await this.uploadService.uploadFile(fileKey, f.buffer, f.mimetype);
+        const validated = validateUploadedFile(f, {
+          allowedMimeTypes: IMAGE_OR_PDF_MIME_TYPES,
+          maxBytes: 15 * 1024 * 1024,
+          label: 'Evidence file',
+        });
+        const fileKey = `evidence/private/${userId}-${uuidv4()}.${validated.safeExtension}`;
+        await this.uploadService.uploadFile(fileKey, f.buffer, validated.mimeType, {
+          contentDisposition: `attachment; filename="${validated.sanitizedOriginalName}"`,
+        });
 
         evidenceFiles.push({
           id: uuidv4(),
-          name: f.originalname,
-          mimeType: f.mimetype,
-          sizeBytes: f.size,
+          name: validated.sanitizedOriginalName,
+          mimeType: validated.mimeType,
+          sizeBytes: typeof f.size === 'number' ? f.size : f.buffer.length,
           fileKey,
           url: '', // Evidence URLs are strictly private and served via authenticated signed tokens
           uploadedAt: new Date(),

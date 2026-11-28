@@ -431,7 +431,7 @@ describe('Phase 8 — Portfolio + Verification + Opportunity Inbox QA Suite', ()
             originalname: 'license.pdf',
             mimetype: 'application/pdf',
             size: 2048,
-            buffer: Buffer.from('data'),
+            buffer: Buffer.from('%PDF-1.4\nlicense-evidence-data'),
           } as any,
         ],
       );

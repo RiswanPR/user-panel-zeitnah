@@ -11,6 +11,7 @@ export class UploadService {
     key: string,
     body: Buffer,
     contentType: string,
+    options?: { contentDisposition?: string },
   ): Promise<string> {
     this.logger.log(`Uploading file to S3: ${key}`);
     const { PutObjectCommand } = require('@aws-sdk/client-s3');
@@ -20,6 +21,9 @@ export class UploadService {
         Key: key,
         Body: body,
         ContentType: contentType,
+        ...(options?.contentDisposition
+          ? { ContentDisposition: options.contentDisposition }
+          : {}),
       });
       await this.s3Service.s3Client.send(command);
       return key;

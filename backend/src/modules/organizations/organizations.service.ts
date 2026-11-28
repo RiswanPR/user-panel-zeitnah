@@ -8,6 +8,10 @@ import {
 } from '@nestjs/common';
 import { escapeRegex } from '../../common/utils/regex.util';
 import { normalizeCanonicalPrimaryRole } from '../../common/utils/role-normalization.util';
+import {
+  IMAGE_MIME_TYPES,
+  validateUploadedFile,
+} from '../../common/utils/file-validation.util';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import {
@@ -294,18 +298,16 @@ export class OrganizationsService {
       }
     }
 
-    this.validateImageBuffer(file.buffer, file.mimetype);
+    const validated = validateUploadedFile(file, {
+      allowedMimeTypes: IMAGE_MIME_TYPES,
+      maxBytes: 5 * 1024 * 1024,
+      label: 'Business logo',
+    });
 
-    const extension =
-      file.mimetype === 'image/png'
-        ? 'png'
-        : file.mimetype === 'image/webp'
-          ? 'webp'
-          : 'jpg';
-    const key = `organizations/logos/${userId}-${uuidv4()}.${extension}`;
+    const key = `organizations/logos/${userId}-${uuidv4()}.${validated.safeExtension}`;
 
     if (this.uploadService) {
-      await this.uploadService.uploadFile(key, file.buffer, file.mimetype);
+      await this.uploadService.uploadFile(key, file.buffer, validated.mimeType);
     }
 
     let url = key;

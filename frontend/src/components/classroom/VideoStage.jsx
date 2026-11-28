@@ -383,7 +383,7 @@ export default function VideoStage({
 
     // 2. Standard web fallback for third-party iOS browsers
     try {
-      window.open(cleanUrl, '_blank');
+      window.open(cleanUrl, '_blank', 'noopener,noreferrer');
     } catch {
       window.location.href = cleanUrl;
     }

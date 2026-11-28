@@ -3240,13 +3240,38 @@ export class CoursesService {
 
     let targetManifestKey = videoTarget;
     if (requestedChildKey) {
-      const cleanChild = path.posix.normalize(
-        (typeof this.hlsService?.normalizeObjectKey === 'function'
-          ? this.hlsService.normalizeObjectKey(requestedChildKey)
-          : String(requestedChildKey).trim()
-        ).replace(/^\/+/, ''),
-      );
+      const rawChild = String(requestedChildKey).trim();
+      let decodedChild = rawChild;
+      try {
+        decodedChild = decodeURIComponent(rawChild);
+      } catch {
+        throw new BadRequestException('Invalid playlist variant key');
+      }
+
       if (
+        rawChild.includes('\\') ||
+        decodedChild.includes('\\') ||
+        rawChild.includes('\0') ||
+        decodedChild.includes('\0') ||
+        /^[a-z][a-z0-9+.-]*:/i.test(rawChild) ||
+        /^[a-z][a-z0-9+.-]*:/i.test(decodedChild)
+      ) {
+        throw new BadRequestException('Invalid playlist variant key');
+      }
+
+      const normalizedInput = (
+        typeof this.hlsService?.normalizeObjectKey === 'function'
+          ? this.hlsService.normalizeObjectKey(decodedChild)
+          : decodedChild
+      ).replace(/^\/+/, '');
+
+      const cleanChild = path.posix.normalize(normalizedInput);
+      if (
+        !cleanChild ||
+        cleanChild === '.' ||
+        cleanChild === '..' ||
+        cleanChild.startsWith('../') ||
+        cleanChild.includes('/../') ||
         cleanChild.includes('..') ||
         (rootFolderPrefix && !cleanChild.startsWith(rootFolderPrefix))
       ) {

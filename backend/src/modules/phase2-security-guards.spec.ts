@@ -248,7 +248,7 @@ describe('Phase 2 Security Hardening — CSRF, OTP Caps, Proxy & Endpoint Guards
         message: 'Err',
         userId: '507f1f77bcf86cd799439011',
         authentication: { userId: '507f1f77bcf86cd799439011' },
-      });
+      } as any);
       expect(MockErrorReportModel).toHaveBeenCalledWith(
         expect.objectContaining({ userId: undefined }),
       );

@@ -10,7 +10,12 @@ import {
   Req,
   ForbiddenException,
 } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import { ErrorReportsService } from './error-reports.service';
+import {
+  CreateErrorReportDto,
+  UpdateErrorReportDto,
+} from './dto/error-report.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { OptionalJwtAuthGuard } from '../../common/guards/optional-jwt-auth.guard';
 import type { Request } from 'express';
@@ -27,7 +32,8 @@ export class ErrorReportsController {
   // Public endpoint (attaches verified userId only when JWT is cryptographically valid)
   @Post()
   @UseGuards(OptionalJwtAuthGuard)
-  create(@Req() req: Request, @Body() createErrorReportDto: any) {
+  @Throttle({ default: { limit: 20, ttl: 60000 } })
+  create(@Req() req: Request, @Body() createErrorReportDto: CreateErrorReportDto) {
     const authUser = (req as any)?.user;
     const userId: string | undefined = authUser?.userId || authUser?.id;
 
@@ -50,7 +56,7 @@ export class ErrorReportsController {
   update(
     @Req() req: AuthenticatedRequest,
     @Param('id') id: string,
-    @Body() updateData: any,
+    @Body() updateData: UpdateErrorReportDto,
   ) {
     const isAdmin =
       req.user?.role === 'admin' || req.user?.primaryRole === 'ADMIN';

@@ -179,7 +179,7 @@ describe('P0 Security Hardening: Secure HTTPS Cookies & Review OTP Scoping', () 
     expect((authService as any).isAppReviewAccount(REVIEW_EMAIL)).toBe(true);
   });
 
-  it('enforces per-email failed OTP attempt lockout on App Review loginVerifyOtp and resets on loginSendOtp', async () => {
+  it('enforces per-email failed OTP attempt lockout on App Review loginVerifyOtp and prevents loginSendOtp lockout reset', async () => {
     process.env.APP_REVIEW_ACCESS_ENABLED = 'true';
     process.env.APP_REVIEW_EMAIL = REVIEW_EMAIL;
     process.env.APP_REVIEW_OTP_HASH = await bcrypt.hash(REVIEW_OTP, 10);
@@ -219,7 +219,7 @@ describe('P0 Security Hardening: Secure HTTPS Cookies & Review OTP Scoping', () 
       { $set: { otpAttempts: 5 } },
     );
 
-    // Even valid OTP is blocked once otpAttempts >= 5 until loginSendOtp resets
+    // Even valid OTP is blocked once otpAttempts >= 5
     await expect(
       authService.loginVerifyOtp(
         {
@@ -238,12 +238,10 @@ describe('P0 Security Hardening: Secure HTTPS Cookies & Review OTP Scoping', () 
       ),
     );
 
-    // loginSendOtp resets otpAttempts back to 0
-    await authService.loginSendOtp(REVIEW_EMAIL);
-    expect(mockReviewUser.otpAttempts).toBe(0);
-    expect(userModel.updateOne).toHaveBeenCalledWith(
-      { _id: mockReviewUser._id },
-      { $set: { otpAttempts: 0 } },
+    // Re-requesting OTP via loginSendOtp must NOT reset the App Review lockout counter
+    await expect(authService.loginSendOtp(REVIEW_EMAIL)).rejects.toThrow(
+      UnauthorizedException,
     );
+    expect(mockReviewUser.otpAttempts).toBe(5);
   });
 });

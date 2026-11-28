@@ -8,7 +8,14 @@ import {
   ConnectedSocket,
 } from '@nestjs/websockets';
 import { Server, Socket } from 'socket.io';
-import { Logger, Optional, Inject, forwardRef } from '@nestjs/common';
+import {
+  Logger,
+  Optional,
+  Inject,
+  forwardRef,
+  OnModuleInit,
+  OnModuleDestroy,
+} from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { JwtService } from '@nestjs/jwt';
@@ -17,7 +24,13 @@ import {
   Conversation,
   ConversationDocument,
 } from './schemas/conversation.schema';
+import { User, UserDocument } from '../auth/schemas/user.schema';
 import { MessagingService } from './messaging.service';
+import { onSessionRevoked } from '../../common/events/session-revocation.bus';
+import {
+  verifyAndValidateSocketUser,
+  disconnectRevokedSockets,
+} from '../../common/utils/socket-auth.util';
 
 @WebSocketGateway({
   cors: socketCorsConfig,
@@ -25,7 +38,12 @@ import { MessagingService } from './messaging.service';
   path: '/api/socket.io/',
 })
 export class MessagesGateway
-  implements OnGatewayConnection, OnGatewayDisconnect {
+  implements
+    OnGatewayConnection,
+    OnGatewayDisconnect,
+    OnModuleInit,
+    OnModuleDestroy
+{
   private readonly logger = new Logger(MessagesGateway.name);
 
   @WebSocketServer()
@@ -33,6 +51,7 @@ export class MessagesGateway
 
   // Track connected sockets per user: userId -> Set of socket IDs
   private userSockets: Map<string, Set<string>> = new Map();
+  private unsubscribeRevocation?: () => void;
 
   constructor(
     private readonly jwtService: JwtService,
@@ -42,7 +61,20 @@ export class MessagesGateway
     @Optional()
     @Inject(forwardRef(() => MessagingService))
     private readonly messagingService?: MessagingService,
+    @Optional()
+    @InjectModel(User.name)
+    private readonly userModel?: Model<UserDocument>,
   ) { }
+
+  onModuleInit() {
+    this.unsubscribeRevocation = onSessionRevoked((event) => {
+      disconnectRevokedSockets(this.server, event);
+    });
+  }
+
+  onModuleDestroy() {
+    this.unsubscribeRevocation?.();
+  }
 
   async handleConnection(client: Socket) {
     try {
@@ -59,27 +91,22 @@ export class MessagesGateway
         return;
       }
 
-      const payload = this.jwtService.verify(token);
-      if (payload?.tokenType && payload.tokenType !== 'access') {
-        this.logger.warn(
-          `Rejected non-access token for messages socket: ${client.id}`,
-        );
-        client.disconnect();
-        return;
-      }
-      const userId = payload.userId || payload._id || payload.id || payload.sub;
+      const authResult = await verifyAndValidateSocketUser({
+        client,
+        token,
+        jwtService: this.jwtService,
+        userModel: this.userModel,
+      });
 
-      if (!userId) {
+      if (!authResult) {
         this.logger.warn(
-          `Invalid token payload for messages socket: ${client.id}`,
+          `Invalid or revoked session for messages socket: ${client.id}`,
         );
         client.disconnect();
         return;
       }
 
-      const sUserId = String(userId);
-      client.data.userId = sUserId;
-      client.data.user = payload;
+      const sUserId = authResult.userId;
 
       if (!this.userSockets.has(sUserId)) {
         this.userSockets.set(sUserId, new Set());

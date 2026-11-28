@@ -1,3 +1,4 @@
+import process from 'node:process';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
@@ -80,7 +81,7 @@ export default defineConfig({
   // Build optimization
   build: {
     target: 'es2020',
-    sourcemap: true,
+    sourcemap: process.env.VITE_SOURCEMAPS === 'true' ? 'hidden' : false,
     cssMinify: true,
     assetsInlineLimit: 4096,
     chunkSizeWarningLimit: 600,

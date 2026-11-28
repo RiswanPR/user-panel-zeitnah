@@ -26,6 +26,8 @@ import { resolveJwtSecrets } from '../auth/jwt-secrets.util';
     JwtModule.registerAsync({
       useFactory: () => ({
         secret: resolveJwtSecrets().accessSecret,
+        signOptions: { algorithm: 'HS256' },
+        verifyOptions: { algorithms: ['HS256'] },
       }),
     }),
     MongooseModule.forFeature([

@@ -207,8 +207,13 @@ export class AuthController {
   async registerSendOtp(
     @Body()
     body: RegisterSendOtpDto,
+    @Req()
+    req?: Request,
   ) {
-    return await this.authService.registerSendOtp(body);
+    return await this.authService.registerSendOtp(
+      body,
+      req ? this.getClientIp(req) : undefined,
+    );
   }
 
   @Throttle({
@@ -258,8 +263,13 @@ export class AuthController {
   async loginSendOtp(
     @Body()
     body: LoginSendOtpDto,
+    @Req()
+    req?: Request,
   ) {
-    return await this.authService.loginSendOtp(body.email);
+    return await this.authService.loginSendOtp(
+      body.email,
+      req ? this.getClientIp(req) : undefined,
+    );
   }
 
   @Throttle({

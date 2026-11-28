@@ -2,35 +2,67 @@ import { Injectable, NestMiddleware } from '@nestjs/common';
 import { Request, Response, NextFunction } from 'express';
 import sanitizeHtml from 'sanitize-html';
 
+const SANITIZED_KEYS = new Set([
+  'content',
+  'text',
+  'description',
+  'title',
+  'caption',
+  'bio',
+  'summary',
+]);
+
+const SANITIZE_OPTIONS: sanitizeHtml.IOptions = {
+  allowedTags: sanitizeHtml.defaults.allowedTags.filter((tag) => tag !== 'img'),
+  allowedAttributes: {
+    a: ['href', 'name', 'target', 'rel'],
+    '*': ['class'],
+  },
+  allowedSchemes: ['http', 'https', 'mailto'],
+  allowedSchemesByTag: {
+    a: ['http', 'https', 'mailto'],
+  },
+  allowProtocolRelative: false,
+  disallowedTagsMode: 'discard',
+  transformTags: {
+    a: sanitizeHtml.simpleTransform('a', { rel: 'noopener noreferrer' }, true),
+  },
+};
+
 @Injectable()
 export class HtmlSanitizerMiddleware implements NestMiddleware {
   use(req: Request, res: Response, next: NextFunction) {
-    if (req.body) {
-      this.sanitizeObject(req.body);
+    if (req.body && typeof req.body === 'object') {
+      this.sanitizeValue(req.body, 0);
     }
     next();
   }
 
-  private sanitizeObject(obj: any) {
-    for (const key in obj) {
-      if (typeof obj[key] === 'string') {
-        // Only sanitize typical rich text fields to avoid breaking URLs or IDs
-        if (
-          key === 'content' ||
-          key === 'text' ||
-          key === 'description' ||
-          key === 'title'
-        ) {
-          obj[key] = sanitizeHtml(obj[key], {
-            allowedTags: sanitizeHtml.defaults.allowedTags.concat(['img']),
-            allowedAttributes: {
-              ...sanitizeHtml.defaults.allowedAttributes,
-              '*': ['class', 'style'],
-            },
-          });
+  private sanitizeValue(node: any, depth: number): void {
+    if (!node || typeof node !== 'object' || depth > 10) {
+      return;
+    }
+
+    if (Array.isArray(node)) {
+      for (const item of node) {
+        if (item && typeof item === 'object') {
+          this.sanitizeValue(item, depth + 1);
         }
-      } else if (typeof obj[key] === 'object' && obj[key] !== null) {
-        this.sanitizeObject(obj[key]);
+      }
+      return;
+    }
+
+    for (const key of Object.keys(node)) {
+      if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
+        continue;
+      }
+      const value = node[key];
+      if (typeof value === 'string') {
+        if (SANITIZED_KEYS.has(key)) {
+          node[key] = sanitizeHtml(value, SANITIZE_OPTIONS);
+        }
+      } else if (value && typeof value === 'object') {
+        this.sanitizeValue(value, depth + 1);
       }
     }
   }
