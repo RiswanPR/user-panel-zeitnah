@@ -34,6 +34,7 @@ import {
   shouldSyncProgressRefs,
   isReloadRequestSuperseded,
   mergePendingSaveOptions,
+  buildClassLoadError,
 } from "../../utils/courseUi";
 import { calculatePlaybackProgress } from "../../utils/playerUnits";
 import { AuthContext } from "../../context/AuthContext";
@@ -126,6 +127,8 @@ function ClassroomRecoveryCard({
   onReport,
   isTimeout,
   isAccessDenied,
+  isAuthError,
+  retryLabel,
   backLabel,
 }) {
   return (
@@ -140,7 +143,7 @@ function ClassroomRecoveryCard({
         <div className="absolute -top-24 left-1/2 -translate-x-1/2 w-64 h-32 bg-brand-mint/10 rounded-full blur-3xl pointer-events-none" />
 
         <div className="w-14 h-14 rounded-2xl bg-surface-elevated border border-border flex items-center justify-center mx-auto mb-5 text-brand-mint shadow-inner">
-          {isAccessDenied ? (
+          {isAccessDenied || isAuthError ? (
             <Lock className="w-7 h-7 text-warning" />
           ) : isTimeout ? (
             <Clock className="w-7 h-7 text-brand-yellow" />
@@ -166,7 +169,7 @@ function ClassroomRecoveryCard({
               className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-brand-mint text-bg-base font-bold text-xs uppercase tracking-wider hover:bg-brand-mint/90 transition-all cursor-pointer shadow-lg shadow-brand-mint/10 focus-ring min-h-[44px]"
             >
               <RefreshCw className="w-3.5 h-3.5" />
-              Try Again
+              {retryLabel || "Try Again"}
             </button>
           )}
           {onBack && (
@@ -341,9 +344,17 @@ function ClassView() {
     if (routeClassId && routeClassId !== activeClassId) {
       reloadSequenceRef.current++;
       latestRequestedClassIdRef.current = routeClassId;
+      setCourseChapters([]);
+      setChapterClasses([]);
+      setData(null);
+      dataRef.current = null;
+      setProgressState(null);
+      setVideoData(null);
+      setLoadError(null);
+      setLoading(true);
       setActiveClassId(routeClassId);
     }
-  }, [routeClassId]);
+  }, [routeClassId, activeClassId]);
 
   // ══════════════════════════════════════════════════════════
   // CANONICAL IDENTIFIER RESOLUTION (/course/:chapter_id)
@@ -375,25 +386,7 @@ function ClassView() {
         })
         .catch((err) => {
           if (!isMounted) return;
-          const isTimeout = err?.isTimeout || err?.code === "ECONNABORTED";
-          const status = err?.response?.status;
-          const resData = err?.response?.data || {};
-          setLoadError({
-            status,
-            isAccessDenied: status === 403,
-            isNotFound: status === 404,
-            feeBlocked: Boolean(resData.feeBlocked),
-            accessReason: resData.accessReason || null,
-            accessStatus: resData.accessStatus || null,
-            feeDeadline: resData.feeDeadline || null,
-            enrollmentEndDate: resData.enrollmentEndDate || null,
-            isExpired: Boolean(resData.isExpired),
-            courseId: resData.courseId || null,
-            message: isTimeout
-              ? "The server is taking too long to respond. Please try again."
-              : resData.accessReason || resData.message || err?.friendlyMessage || "Could not load chapter workspace.",
-            isTimeout,
-          });
+          setLoadError(buildClassLoadError(err, "Could not load chapter workspace."));
           setLoading(false);
         });
 
@@ -419,12 +412,32 @@ function ClassView() {
       // 1. Authoritative Class Details
       const classRes = await api.get(`/courses/class/${targetId}`);
       if (isWorkspaceResponseStale(targetId, latestRequestedClassIdRef.current)) return;
-      const classPayload = classRes.data;
+      const classPayload = classRes?.data;
+      if (!classPayload || typeof classPayload !== "object" || Array.isArray(classPayload)) {
+        setData(null);
+        dataRef.current = null;
+        setProgressState(null);
+        setCourseChapters([]);
+        setChapterClasses([]);
+        setLoadError({
+          status: classRes?.status || 500,
+          isInvalidPayload: true,
+          message: "Received an invalid response while loading this lesson. Please try again.",
+        });
+        return;
+      }
+
+      const previousCourseId = dataRef.current?.course?._id;
+      const courseId = classPayload.course?._id;
+      if (previousCourseId && courseId && String(previousCourseId) !== String(courseId)) {
+        setCourseChapters([]);
+        setChapterClasses([]);
+      }
+
       setData(classPayload);
       dataRef.current = classPayload;
       setProgressState(classPayload.progress || null);
 
-      const courseId = classPayload.course?._id;
       const chCode = classPayload.chapter?.uniqueCode;
       const videoSource = getClassVideoSource(
         classPayload.course?.type,
@@ -474,6 +487,8 @@ function ClassView() {
             })
             .catch((cErr) => console.warn("Could not load course curriculum:", cErr))
         );
+      } else {
+        setCourseChapters([]);
       }
 
       // C: Sibling Chapter Classes (For rapid Prev/Next traversal)
@@ -488,33 +503,14 @@ function ClassView() {
             })
             .catch((sErr) => console.warn("Could not load sibling chapter classes:", sErr))
         );
+      } else {
+        setChapterClasses([]);
       }
 
       await Promise.allSettled(parallelRequests);
     } catch (error) {
       if (isWorkspaceResponseStale(targetId, latestRequestedClassIdRef.current)) return;
-      const isTimeout = error?.isTimeout || error?.code === "ECONNABORTED";
-      const status = error?.response?.status;
-      const resData = error?.response?.data || {};
-      setLoadError({
-        status,
-        isAccessDenied: status === 403,
-        isNotFound: status === 404,
-        feeBlocked: Boolean(resData.feeBlocked),
-        accessReason: resData.accessReason || null,
-        accessStatus: resData.accessStatus || null,
-        feeDeadline: resData.feeDeadline || null,
-        enrollmentEndDate: resData.enrollmentEndDate || null,
-        isExpired: Boolean(resData.isExpired),
-        courseId: resData.courseId || null,
-        message: isTimeout
-          ? "The server is taking too long to respond. Please try again."
-          : resData.accessReason ||
-          resData.message ||
-          error?.friendlyMessage ||
-          "Could not load class content. Please try again.",
-        isTimeout,
-      });
+      setLoadError(buildClassLoadError(error, "Could not load class content. Please try again."));
     } finally {
       if (!isWorkspaceResponseStale(targetId, latestRequestedClassIdRef.current)) {
         setLoading(false);
@@ -1235,24 +1231,6 @@ function ClassView() {
     () => progressState?.classProgress || data?.progress?.classProgress || null,
     [progressState?.classProgress, data?.progress?.classProgress]
   );
-  const learningProgress = useMemo(() => {
-    const base = progressState?.learningProgress || data?.progress?.learningProgress || null;
-    if (
-      courseChapters.length > 0 &&
-      unifiedCurriculum?.overallProgress?.totalClasses > 0
-    ) {
-      return {
-        ...(base || {}),
-        totalClasses: unifiedCurriculum.overallProgress.totalClasses,
-      };
-    }
-    return base;
-  }, [
-    progressState?.learningProgress,
-    data?.progress?.learningProgress,
-    courseChapters.length,
-    unifiedCurriculum?.overallProgress?.totalClasses,
-  ]);
   const classProgressPercent = useMemo(
     () => Math.min(100, Math.max(0, Math.round(classProgress?.progressPercent || 0))),
     [classProgress?.progressPercent]
@@ -1273,6 +1251,24 @@ function ClassView() {
     activeClassProgress: classProgress,
     purchased: data?.purchased,
   });
+
+  // Memoized after unifiedCurriculum so totalClasses override never hits TDZ
+  const curriculumTotalClasses = unifiedCurriculum?.overallProgress?.totalClasses || 0;
+  const learningProgress = useMemo(() => {
+    const base = progressState?.learningProgress || data?.progress?.learningProgress || null;
+    if (courseChapters.length > 0 && curriculumTotalClasses > 0) {
+      return {
+        ...(base || {}),
+        totalClasses: curriculumTotalClasses,
+      };
+    }
+    return base;
+  }, [
+    progressState?.learningProgress,
+    data?.progress?.learningProgress,
+    courseChapters.length,
+    curriculumTotalClasses,
+  ]);
 
   const unifiedCurriculumRef = useRef(unifiedCurriculum);
   useEffect(() => {
@@ -1675,6 +1671,8 @@ function ClassView() {
     const targetCourseId = loadError.courseId || data?.course?._id;
     const isAccessDenied = loadError.isAccessDenied || loadError.status === 403;
     const isNotFound = loadError.isNotFound || loadError.status === 404;
+    const isAuthError = Boolean(loadError.isAuthError || loadError.status === 401);
+    const isCancelled = Boolean(loadError.isCancelled);
     const holdInfo =
       isAccessDenied && (loadError.feeBlocked || loadError.isExpired)
         ? getCourseAccessHoldInfo(loadError)
@@ -1688,11 +1686,15 @@ function ClassView() {
               ? holdInfo
                 ? holdInfo.title
                 : "Course Enrollment Required"
-              : isNotFound
-                ? "Lesson Not Found"
-                : loadError.isTimeout
-                  ? "Connection Timed Out"
-                  : "Something interrupted your lesson"
+              : isAuthError
+                ? "Session Expired"
+                : isNotFound
+                  ? "Lesson Not Found"
+                  : loadError.isTimeout
+                    ? "Connection Timed Out"
+                    : isCancelled
+                      ? "Lesson Load Interrupted"
+                      : "Something interrupted your lesson"
           }
           message={
             holdInfo
@@ -1703,16 +1705,24 @@ function ClassView() {
           }
           isTimeout={loadError.isTimeout}
           isAccessDenied={isAccessDenied}
+          isAuthError={isAuthError}
+          retryLabel={isAuthError ? "Sign In" : undefined}
           onRetry={
             isAccessDenied || isNotFound
               ? undefined
-              : () => activeClassId && loadWorkspace(activeClassId)
+              : isAuthError
+                ? () => navigate("/login")
+                : () => activeClassId && loadWorkspace(activeClassId)
           }
           onBack={() =>
             navigate(targetCourseId ? `/courses/${targetCourseId}/chapters` : "/courses")
           }
           backLabel={targetCourseId ? "Course Syllabus" : "Back to Courses"}
-          onReport={isAccessDenied || isNotFound ? undefined : () => setIssueModalOpen(true)}
+          onReport={
+            isAccessDenied || isNotFound || isAuthError
+              ? undefined
+              : () => setIssueModalOpen(true)
+          }
         />
       </div>
     );

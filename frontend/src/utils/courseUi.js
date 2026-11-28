@@ -686,3 +686,56 @@ export function getCourseAccessHoldInfo(source = {}, courseFallback = {}) {
   };
 }
 
+/**
+ * Normalizes classroom API/network errors into structured UI recovery state.
+ * Distinguishes 401/auth-cancelled, generic cancellations, 403 holds, 404s, and timeouts.
+ */
+export function buildClassLoadError(error, defaultMessage = 'Could not load class content. Please try again.') {
+  const isTimeout = Boolean(error?.isTimeout || error?.code === 'ECONNABORTED');
+  const status = error?.response?.status;
+  const resData =
+    error?.response?.data && typeof error.response.data === 'object'
+      ? error.response.data
+      : {};
+  const rawMessage = String(error?.message || '');
+  const isCancelled = Boolean(
+    error?.isCancelled ||
+      error?.code === 'ERR_CANCELED' ||
+      error?.name === 'CanceledError' ||
+      error?.__CANCEL__,
+  );
+  const isAuthCancelled =
+    isCancelled &&
+    /authentication|session expired/i.test(
+      `${rawMessage} ${error?.friendlyMessage || ''}`,
+    );
+  const isAuthError = status === 401 || isAuthCancelled;
+
+  return {
+    status,
+    isAccessDenied: status === 403,
+    isNotFound: status === 404,
+    isAuthError,
+    isCancelled: isCancelled && !isAuthCancelled,
+    feeBlocked: Boolean(resData.feeBlocked),
+    accessReason: resData.accessReason || null,
+    accessStatus: resData.accessStatus || null,
+    feeDeadline: resData.feeDeadline || null,
+    enrollmentEndDate: resData.enrollmentEndDate || null,
+    isExpired: Boolean(resData.isExpired),
+    courseId: resData.courseId || null,
+    message: isTimeout
+      ? 'The server is taking too long to respond. Please try again.'
+      : isAuthError
+        ? resData.message ||
+          'Your login session has expired. Please sign in again to continue this lesson.'
+        : isCancelled
+          ? 'Loading this lesson was interrupted before it finished. Please try again.'
+          : resData.accessReason ||
+            resData.message ||
+            error?.friendlyMessage ||
+            defaultMessage,
+    isTimeout,
+  };
+}
+

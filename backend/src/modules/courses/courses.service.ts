@@ -1825,8 +1825,8 @@ export class CoursesService {
     }
 
     // FIND CHAPTER
-    const chapter = course.chapters.find((chapter: any) =>
-      chapter.classes.some((cls: any) => cls._id.toString() === classId),
+    const chapter = (course.chapters || []).find((chapter: any) =>
+      chapter?.classes?.some((cls: any) => cls?._id?.toString() === classId),
     );
 
     if (!chapter) {
@@ -1834,8 +1834,8 @@ export class CoursesService {
     }
 
     // FIND CLASS
-    const cls = chapter.classes.find(
-      (cls: any) => cls._id.toString() === classId,
+    const cls = chapter.classes?.find(
+      (cls: any) => cls?._id?.toString() === classId,
     );
 
     if (!cls) {
@@ -1847,28 +1847,34 @@ export class CoursesService {
     // Parallelize: VdoCipher OTP + exercise signing + cover signing (Fix 3 & 5)
     const rawExercises = cls.exercises || [];
     const rawClassCover = cls.coverImage || (cls as any).thumbnail;
+    const rawCourseCover = course.coverImage || (course as any).image;
 
-    const [vdoCipher, signedExercises, signedClassCover] = await Promise.all([
-      // VdoCipher OTP (graceful failure — returns null on timeout/error)
-      videoSource === 'vdocipher'
-        ? this.getVdoCipherPlaybackData(cls.videoId)
-        : Promise.resolve(null),
-      // Sign all exercise files concurrently
-      Promise.all(
-        rawExercises.map(async (ex: any) => {
-          const exObj =
-            typeof ex.toObject === 'function' ? ex.toObject() : { ...ex };
-          const fileUrl = exObj.file
-            ? await this.signedUrlService.generateSignedImageUrl(exObj.file)
-            : '';
-          return { ...exObj, file: fileUrl };
-        }),
-      ),
-      // Sign class cover image
-      rawClassCover
-        ? this.signedUrlService.generateSignedImageUrl(rawClassCover)
-        : Promise.resolve(null),
-    ]);
+    const [vdoCipher, signedExercises, signedClassCover, signedCourseCover] =
+      await Promise.all([
+        // VdoCipher OTP (graceful failure — returns null on timeout/error)
+        videoSource === 'vdocipher'
+          ? this.getVdoCipherPlaybackData(cls.videoId)
+          : Promise.resolve(null),
+        // Sign all exercise files concurrently
+        Promise.all(
+          rawExercises.map(async (ex: any) => {
+            const exObj =
+              typeof ex.toObject === 'function' ? ex.toObject() : { ...ex };
+            const fileUrl = exObj.file
+              ? await this.signedUrlService.generateSignedImageUrl(exObj.file)
+              : '';
+            return { ...exObj, file: fileUrl };
+          }),
+        ),
+        // Sign class cover image
+        rawClassCover
+          ? this.signedUrlService.generateSignedImageUrl(rawClassCover)
+          : Promise.resolve(null),
+        // Sign course cover image consistently with syllabus endpoints
+        rawCourseCover
+          ? this.signedUrlService.generateSignedImageUrl(rawCourseCover)
+          : Promise.resolve(null),
+      ]);
 
     const classProgress = this.getNormalisedClassProgress(
       enrollment,
@@ -1904,7 +1910,7 @@ export class CoursesService {
 
         name: course.name,
 
-        coverImage: course.coverImage || (course as any).image,
+        coverImage: rawCourseCover ? signedCourseCover : rawCourseCover,
 
         type: course.type,
       },

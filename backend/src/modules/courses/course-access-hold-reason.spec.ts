@@ -231,4 +231,29 @@ describe('Course Access Hold & Expiration Reason Resolution (Finance Panel Ledge
     const chaptersRes = await service.getCourseChapters(courseId.toString(), userId);
     expect(chaptersRes.accessReason).toBe('Updated Finance Hold: Verify cheque clearance');
   });
+
+  it('getClassView handles malformed chapters without classes/_id and signs course coverImage', async () => {
+    const course = makeCourse('Recording');
+    (course.chapters as any).unshift({
+      uniqueCode: 'CH-EMPTY',
+      title: 'Malformed Chapter',
+      classes: undefined,
+    });
+    (course.chapters[1].classes as any).unshift({
+      title: 'Missing ID Class',
+    });
+
+    mockCourseModel.findOne.mockResolvedValue(course);
+    mockUserModel.findById.mockResolvedValue({
+      _id: userId,
+      course: [{ courseId: courseId.toString(), status: 'active', classProgress: [] }],
+    });
+
+    const signedSpy = (service as any).signedUrlService.generateSignedImageUrl as jest.Mock;
+    signedSpy.mockImplementation(async (u: string) => `https://signed.example/${u}`);
+
+    const res = await service.getClassView(classId.toString(), userId);
+    expect(res.class._id.toString()).toBe(classId.toString());
+    expect(res.course.coverImage).toBe('https://signed.example/courses/cover.jpg');
+  });
 });
