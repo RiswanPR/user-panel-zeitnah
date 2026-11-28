@@ -1283,6 +1283,67 @@ function ClassView() {
     isLastLessonInCourse,
   } = unifiedCurriculum;
 
+  // Switch to selected lesson seamlessly with progress flush and state reset
+  const handleSelectLesson = useCallback((lesson) => {
+    if (!lesson) return;
+    if (lesson.locked || lesson.isLocked) {
+      toast.error("Lesson Locked", "Please complete preceding lessons to unlock this session.");
+      return;
+    }
+    const targetId = lesson._id || lesson.id;
+    if (targetId && targetId !== activeClassIdRef.current) {
+      // 0. Ensure previous native video player is closed before transitioning
+      try {
+        window.ReactNativeWebView?.postMessage?.(
+          JSON.stringify({ type: 'CLOSE_VDOCIPHER_NATIVE' })
+        );
+      } catch {
+        // Ignore
+      }
+
+      // 1. Flush/save current lesson progress snapshot if dirty
+      const snapshotToFlush = latestSnapshotRef.current;
+      const lessonToFlush = snapshotToFlush?.classId || activeClassIdRef.current;
+      if (snapshotToFlush && lessonToFlush) {
+        const { targetClassId, body } = sanitizeProgressPayload(snapshotToFlush, lessonToFlush);
+        const endpoint = resolveProgressEndpoint(targetClassId);
+        if (endpoint && body) {
+          api.post(endpoint, body).catch(() => { });
+        }
+      }
+
+      // 2. Reset lesson-specific refs and UI state for the transition
+      latestSnapshotRef.current = null;
+      savedProgressBaseRef.current = { coveredSeconds: 0, watchedSeconds: 0 };
+      lastSyncedRef.current = {
+        currentTime: 0,
+        duration: 0,
+        totalCovered: 0,
+        totalPlayed: 0,
+      };
+      playerRef.current = null;
+      reloadSequenceRef.current++;
+
+      setCurrentVideoTime(0);
+      setVdoPlayerError(false);
+      setSyncState("idle");
+      s3ProgressRef.current = {
+        lastSaveTime: 0,
+        lastCurrentTime: 0,
+        saveInFlight: false,
+        sessionElapsed: 0,
+        lastTickTime: 0,
+        maxCoveredSeconds: 0,
+        hasTriggeredCompletionModal: false,
+      };
+      setCurriculumOpen(false);
+
+      latestRequestedClassIdRef.current = targetId;
+      setActiveClassId(targetId);
+      navigate(`/courses/class/${targetId}`);
+    }
+  }, [navigate, toast]);
+
   // ══════════════════════════════════════════════════════════
   // S3 HLS & NATIVE PROGRESS & VIDEO COMPLETION
   // Double-save race guarded, seek-jump filtered, throttled state updates
@@ -1421,7 +1482,7 @@ function ClassView() {
           }
         });
     },
-    [autoPlayNext, toast]
+    [autoPlayNext, handleSelectLesson, toast]
   );
 
   useEffect(() => {
@@ -1471,67 +1532,6 @@ function ClassView() {
     },
     [iframeRef]
   );
-
-  // Switch to selected lesson seamlessly with progress flush and state reset
-  const handleSelectLesson = (lesson) => {
-    if (!lesson) return;
-    if (lesson.locked || lesson.isLocked) {
-      toast.error("Lesson Locked", "Please complete preceding lessons to unlock this session.");
-      return;
-    }
-    const targetId = lesson._id || lesson.id;
-    if (targetId && targetId !== activeClassId) {
-      // 0. Ensure previous native video player is closed before transitioning
-      try {
-        window.ReactNativeWebView?.postMessage?.(
-          JSON.stringify({ type: 'CLOSE_VDOCIPHER_NATIVE' })
-        );
-      } catch {
-        // Ignore
-      }
-
-      // 1. Flush/save current lesson progress snapshot if dirty
-      const snapshotToFlush = latestSnapshotRef.current;
-      const lessonToFlush = snapshotToFlush?.classId || activeClassId;
-      if (snapshotToFlush && lessonToFlush) {
-        const { targetClassId, body } = sanitizeProgressPayload(snapshotToFlush, lessonToFlush);
-        const endpoint = resolveProgressEndpoint(targetClassId);
-        if (endpoint && body) {
-          api.post(endpoint, body).catch(() => { });
-        }
-      }
-
-      // 2. Reset lesson-specific refs and UI state for the transition
-      latestSnapshotRef.current = null;
-      savedProgressBaseRef.current = { coveredSeconds: 0, watchedSeconds: 0 };
-      lastSyncedRef.current = {
-        currentTime: 0,
-        duration: 0,
-        totalCovered: 0,
-        totalPlayed: 0,
-      };
-      playerRef.current = null;
-      reloadSequenceRef.current++;
-
-      setCurrentVideoTime(0);
-      setVdoPlayerError(false);
-      setSyncState("idle");
-      s3ProgressRef.current = {
-        lastSaveTime: 0,
-        lastCurrentTime: 0,
-        saveInFlight: false,
-        sessionElapsed: 0,
-        lastTickTime: 0,
-        maxCoveredSeconds: 0,
-        hasTriggeredCompletionModal: false,
-      };
-      setCurriculumOpen(false);
-
-      latestRequestedClassIdRef.current = targetId;
-      setActiveClassId(targetId);
-      navigate(`/courses/class/${targetId}`);
-    }
-  };
 
   // Chapter completion transition (Unified cross-chapter support)
   const handleContinueToNextChapter = () => {
