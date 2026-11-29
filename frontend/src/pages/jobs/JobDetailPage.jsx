@@ -27,6 +27,7 @@ import {
 import { opportunityService } from '../../services/opportunityService';
 import { useToast } from '../../components/ui/Toast';
 import { getErrorMessage } from '../../utils/errorMessage';
+import { toSafeExternalUrl } from '../../utils/courseUi';
 
 export default function JobDetailPage() {
   const { id } = useParams();
@@ -468,11 +469,11 @@ export default function JobDetailPage() {
               {org.description || 'Specialized infrastructure engineering organization.'}
             </p>
 
-            {org.website && (
+            {toSafeExternalUrl(org.website) && (
               <a
-                href={org.website}
+                href={toSafeExternalUrl(org.website)}
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
                 className="flex items-center gap-2 text-xs text-brand-mint hover:underline font-semibold"
               >
                 <Globe className="w-3.5 h-3.5" />

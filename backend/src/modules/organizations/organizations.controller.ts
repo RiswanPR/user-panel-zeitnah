@@ -18,14 +18,18 @@ import { Throttle } from '@nestjs/throttler';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { OptionalJwtAuthGuard } from '../../common/guards/optional-jwt-auth.guard';
+import { OrganizationsService } from './organizations.service';
 import {
-  OrganizationsService,
   CreateOrganizationDto,
   UpdateOrganizationDto,
   QueryOrganizationsDto,
   AdminBusinessQueryDto,
-} from './organizations.service';
+  RejectOrSuspendOrganizationDto,
+  UpdateNotificationPreferencesDto,
+  AddOrganizationMemberDto,
+} from './dto/organization.dto';
 import { OrganizationRole } from './schemas/organization-membership.schema';
+import { isPlatformAdmin } from '../../common/utils/role-normalization.util';
 
 @Controller('organizations')
 export class OrganizationsController {
@@ -49,9 +53,7 @@ export class OrganizationsController {
     @Req() req: any,
     @Query() query: AdminBusinessQueryDto,
   ) {
-    const isAdmin =
-      req.user?.role === 'admin' || req.user?.primaryRole === 'ADMIN';
-    if (!isAdmin) {
+    if (!isPlatformAdmin(req.user)) {
       throw new ForbiddenException('Admin access required');
     }
     return this.orgService.getOrganizationsForAdmin(query);
@@ -60,9 +62,7 @@ export class OrganizationsController {
   @Patch('admin/:id/approve')
   @UseGuards(JwtAuthGuard)
   async approveOrganization(@Req() req: any, @Param('id') id: string) {
-    const isAdmin =
-      req.user?.role === 'admin' || req.user?.primaryRole === 'ADMIN';
-    if (!isAdmin) {
+    if (!isPlatformAdmin(req.user)) {
       throw new ForbiddenException('Admin access required');
     }
     return this.orgService.approveOrganization(req.user.userId, id);
@@ -73,11 +73,9 @@ export class OrganizationsController {
   async rejectOrganization(
     @Req() req: any,
     @Param('id') id: string,
-    @Body() body: { reason: string },
+    @Body() body: RejectOrSuspendOrganizationDto,
   ) {
-    const isAdmin =
-      req.user?.role === 'admin' || req.user?.primaryRole === 'ADMIN';
-    if (!isAdmin) {
+    if (!isPlatformAdmin(req.user)) {
       throw new ForbiddenException('Admin access required');
     }
     return this.orgService.rejectOrganization(req.user.userId, id, body.reason);
@@ -88,11 +86,9 @@ export class OrganizationsController {
   async suspendOrganization(
     @Req() req: any,
     @Param('id') id: string,
-    @Body() body: { reason: string },
+    @Body() body: RejectOrSuspendOrganizationDto,
   ) {
-    const isAdmin =
-      req.user?.role === 'admin' || req.user?.primaryRole === 'ADMIN';
-    if (!isAdmin) {
+    if (!isPlatformAdmin(req.user)) {
       throw new ForbiddenException('Admin access required');
     }
     return this.orgService.suspendOrganization(
@@ -170,7 +166,7 @@ export class OrganizationsController {
   async updateNotificationPreferences(
     @Req() req: any,
     @Param('id') id: string,
-    @Body() body: { notificationsEnabled: boolean },
+    @Body() body: UpdateNotificationPreferencesDto,
   ) {
     return this.orgService.updateNotificationPreferences(
       req.user.userId,
@@ -220,7 +216,7 @@ export class OrganizationsController {
   async addMember(
     @Req() req: any,
     @Param('id') id: string,
-    @Body() body: { targetUserId: string; role?: OrganizationRole },
+    @Body() body: AddOrganizationMemberDto,
   ) {
     return this.orgService.addMember(
       req.user.userId,

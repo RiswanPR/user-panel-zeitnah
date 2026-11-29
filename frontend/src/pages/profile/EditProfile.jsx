@@ -42,7 +42,7 @@ import { coreProfileService } from "../../services/coreProfileService";
 import { useToast } from "../../components/ui/Toast";
 import ChangeUsernameModal from "../../components/username/ChangeUsernameModal";
 import ProfileNav from "../../components/profile/ProfileNav";
-import { getUploadUrl } from "../../utils/courseUi";
+import { getUploadUrl, toSafeExternalUrl } from "../../utils/courseUi";
 import ImageEditorModal from "../../components/common/ImageEditorModal";
 import RoleSelector from "../../components/profile/RoleSelector";
 import ProfessionalIdentityEditor from "../../components/profile/ProfessionalIdentityEditor";
@@ -2335,10 +2335,10 @@ export default function EditProfile() {
                         </div>
 
                         {/* Bottom Row: Credential URL Link */}
-                        {cert.credentialUrl && (
+                        {toSafeExternalUrl(cert.credentialUrl) && (
                           <div className="pt-3 border-t border-border">
                             <a
-                              href={cert.credentialUrl}
+                              href={toSafeExternalUrl(cert.credentialUrl)}
                               target="_blank"
                               rel="noopener noreferrer"
                               className="text-xs text-brand-mint hover:underline inline-flex items-center gap-1.5 min-h-[36px] font-medium"

@@ -29,8 +29,8 @@ describe('Community Media + Repost Stability Suite', () => {
 
     beforeAll(() => {
       // Compile model from actual PostSchema
-      PostModel =
-        mongoose.models.TestPost || mongoose.model('TestPost', PostSchema);
+      PostModel = (mongoose.models.TestPost ||
+        mongoose.model('TestPost', PostSchema)) as mongoose.Model<any>;
     });
 
     it('repost doc with lowercase type="text" and audience="public" is canonicalized to "TEXT" and "PUBLIC" without enum validation error', async () => {

@@ -28,6 +28,7 @@ import { organizationService } from '../../services/organizationService';
 import { opportunityService } from '../../services/opportunityService';
 import { AuthContext } from '../../context/AuthContext';
 import { useActiveProfile } from '../../context/ActiveProfileContext';
+import { toSafeExternalUrl } from '../../utils/courseUi';
 import {
   useCommunityFeed,
   useOrganizationFollow,
@@ -308,11 +309,11 @@ export default function PublicBusinessProfilePage() {
 
           {/* Header Action Shortcuts */}
           <div className="shrink-0 self-start flex flex-wrap items-center gap-2">
-            {business.website && (
+            {toSafeExternalUrl(business.website) && (
               <a
-                href={business.website}
+                href={toSafeExternalUrl(business.website)}
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
                 className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-surface-elevated hover:bg-surface-elevated/80 text-xs font-semibold text-text-primary border border-border transition-colors"
               >
                 <Globe className="w-3.5 h-3.5 text-brand-mint" />
@@ -726,13 +727,13 @@ export default function PublicBusinessProfilePage() {
               </div>
             )}
 
-            {business.linkedin && (
+            {toSafeExternalUrl(business.linkedin) && (
               <div>
                 <span className="text-text-muted block text-[11px]">LinkedIn</span>
                 <a
-                  href={business.linkedin}
+                  href={toSafeExternalUrl(business.linkedin)}
                   target="_blank"
-                  rel="noreferrer"
+                  rel="noopener noreferrer"
                   className="text-brand-mint hover:underline font-semibold"
                 >
                   View LinkedIn Profile

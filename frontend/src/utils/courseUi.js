@@ -7,6 +7,27 @@ const apiBaseUrl =
 const uploadBaseUrl = apiBaseUrl.replace(/\/api\/?$/, "");
 const bunnyLibraryId = (typeof import.meta !== "undefined" && import.meta.env?.VITE_BUNNY_LIBRARY_ID)?.trim();
 
+function hasControlChars(value) {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function stripControlAndWhitespace(value) {
+  let out = "";
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code > 0x20 && code !== 0x7f) {
+      out += value[i];
+    }
+  }
+  return out;
+}
+
 export function getUploadUrl(path) {
   if (!path) {
     return null;
@@ -26,7 +47,9 @@ export function getUploadUrl(path) {
     return null;
   }
 
-  if (/^(?:javascript|vbscript|data):/i.test(trimmed) || trimmed.startsWith("//")) {
+  // Strip ASCII control characters before checking URI scheme to catch obfuscated schemes
+  const schemeProbe = stripControlAndWhitespace(trimmed);
+  if (/^(?:javascript|vbscript|data):/i.test(schemeProbe) || trimmed.startsWith("//")) {
     return null;
   }
 
@@ -39,6 +62,43 @@ export function getUploadUrl(path) {
     return null;
   }
   return `${uploadBaseUrl}/uploads/${cleaned}`;
+}
+
+/**
+ * Strictly validates external URLs for <a href> rendering, permitting only http:// and https://.
+ * Rejects javascript:, data:, vbscript:, file:, protocol-relative //, and control characters.
+ */
+export function toSafeExternalUrl(rawUrl) {
+  if (!rawUrl) {
+    return null;
+  }
+
+  if (typeof rawUrl === "object" && rawUrl !== null) {
+    rawUrl = rawUrl.url || rawUrl.href || "";
+  }
+
+  if (typeof rawUrl !== "string") {
+    return null;
+  }
+
+  const trimmed = rawUrl.trim();
+  if (!trimmed || hasControlChars(trimmed) || trimmed.startsWith("//")) {
+    return null;
+  }
+
+  if (!/^https?:\/\//i.test(trimmed)) {
+    return null;
+  }
+
+  try {
+    const parsed = new URL(trimmed);
+    if ((parsed.protocol !== "http:" && parsed.protocol !== "https:") || !parsed.hostname) {
+      return null;
+    }
+    return parsed.href;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -61,9 +121,9 @@ export function buildCourseViewError(
   const isRateLimited = status === 429;
   const isCancelled = Boolean(
     error?.isCancelled ||
-      error?.name === "CanceledError" ||
-      error?.name === "AbortError" ||
-      error?.code === "ERR_CANCELED",
+    error?.name === "CanceledError" ||
+    error?.name === "AbortError" ||
+    error?.code === "ERR_CANCELED",
   );
 
   let message = resData.accessReason || resData.message || error?.friendlyMessage;
@@ -691,8 +751,8 @@ export function getCourseAccessHoldInfo(source = {}, courseFallback = {}) {
     : null;
   const isEndDatePast = Boolean(
     endDateObj &&
-      !Number.isNaN(endDateObj.getTime()) &&
-      endDateObj.getTime() < Date.now(),
+    !Number.isNaN(endDateObj.getTime()) &&
+    endDateObj.getTime() < Date.now(),
   );
   const isExpired =
     merged.isExpired ||
@@ -724,9 +784,9 @@ export function getCourseAccessHoldInfo(source = {}, courseFallback = {}) {
   return {
     isOnHold: Boolean(
       merged.feeBlocked ||
-        isExpired ||
-        (sanitizedReason &&
-          sanitizedReason.toLowerCase() !== 'course not purchased'),
+      isExpired ||
+      (sanitizedReason &&
+        sanitizedReason.toLowerCase() !== 'course not purchased'),
     ),
     isExpired,
     title: 'Course Access On Hold',
@@ -754,9 +814,9 @@ export function buildClassLoadError(error, defaultMessage = 'Could not load clas
   const rawMessage = String(error?.message || '');
   const isCancelled = Boolean(
     error?.isCancelled ||
-      error?.code === 'ERR_CANCELED' ||
-      error?.name === 'CanceledError' ||
-      error?.__CANCEL__,
+    error?.code === 'ERR_CANCELED' ||
+    error?.name === 'CanceledError' ||
+    error?.__CANCEL__,
   );
   const isAuthCancelled =
     isCancelled &&
@@ -782,13 +842,13 @@ export function buildClassLoadError(error, defaultMessage = 'Could not load clas
       ? 'The server is taking too long to respond. Please try again.'
       : isAuthError
         ? resData.message ||
-          'Your login session has expired. Please sign in again to continue this lesson.'
+        'Your login session has expired. Please sign in again to continue this lesson.'
         : isCancelled
           ? 'Loading this lesson was interrupted before it finished. Please try again.'
           : resData.accessReason ||
-            resData.message ||
-            error?.friendlyMessage ||
-            defaultMessage,
+          resData.message ||
+          error?.friendlyMessage ||
+          defaultMessage,
     isTimeout,
   };
 }

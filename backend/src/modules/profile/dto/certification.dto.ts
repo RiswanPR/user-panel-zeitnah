@@ -6,6 +6,8 @@ import {
   IsUrl,
   MaxLength,
 } from 'class-validator';
+import { Transform } from 'class-transformer';
+import { emptyStringToUndefined } from '../../../common/utils/url-validation.util';
 
 export class CertificationDto {
   @IsString()
@@ -32,8 +34,12 @@ export class CertificationDto {
   @MaxLength(100)
   credentialId?: string;
 
+  @Transform(emptyStringToUndefined)
   @IsOptional()
-  @IsString()
+  @IsUrl(
+    { protocols: ['http', 'https'], require_protocol: true },
+    { message: 'Credential URL must be a valid http(s) URL.' },
+  )
   @MaxLength(500)
   credentialUrl?: string;
 }

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { FileText, Link as LinkIcon, BookOpen, Plus, ExternalLink } from 'lucide-react';
 import ResourceModal from './ResourceModal';
+import { toSafeExternalUrl } from '../../utils/courseUi';
 
 export default function SpaceResources({ resources = [], canPost, onPost, isPosting, isLoading }) {
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -81,10 +82,10 @@ export default function SpaceResources({ resources = [], canPost, onPost, isPost
                 </div>
               </div>
 
-              {res.url && (
+              {toSafeExternalUrl(res.url) && (
                 <div className="mt-4 pt-3 border-t border-border flex items-center justify-end">
                   <a
-                    href={res.url}
+                    href={toSafeExternalUrl(res.url)}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="flex items-center gap-1.5 text-xs font-semibold text-brand-mint hover:underline"

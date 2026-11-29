@@ -6,6 +6,7 @@ import {
   formatCertificationDateRange,
   isCertificationVerified,
 } from "../../utils/certificationCredential";
+import { toSafeExternalUrl } from "../../utils/courseUi";
 
 export default function ProfileCertificationsSection({
   certifications = [],
@@ -198,10 +199,10 @@ export default function ProfileCertificationsSection({
                   )}
                 </div>
 
-                {cert.credentialUrl && (
+                {toSafeExternalUrl(cert.credentialUrl) && (
                   <div className="pt-3 border-t border-border">
                     <a
-                      href={cert.credentialUrl}
+                      href={toSafeExternalUrl(cert.credentialUrl)}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1.5 text-xs font-semibold text-brand-mint hover:underline min-h-[36px]"

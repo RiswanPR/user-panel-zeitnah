@@ -41,8 +41,14 @@ import {
   CreateReplyDto,
   CreateSpaceAnnouncementDto,
   CreateResourceDto,
+  QuerySpacesDto,
+  QueryDiscussionsDto,
+  QueryRepliesDto,
+  QuerySpaceMembersDto,
 } from '../dto/learning-space.dto';
 import { escapeRegex, sanitizeText } from '../../../common/utils/regex.util';
+import { isPlatformAdmin } from '../../../common/utils/role-normalization.util';
+import { assertOptionalSafeHttpUrl } from '../../../common/utils/url-validation.util';
 
 @Injectable()
 export class LearningSpacesService {
@@ -142,7 +148,7 @@ export class LearningSpacesService {
     isTeacher: boolean;
     isAdmin: boolean;
   }> {
-    const isAdmin = role === 'admin' || role === 'superuser';
+    const isAdmin = isPlatformAdmin(role);
     const userObjId = this.toObjectId(userId);
 
     const isTeacher =
@@ -187,7 +193,7 @@ export class LearningSpacesService {
   /**
    * List Learning Spaces for the current user
    */
-  async getSpaces(userId: string, role: string, query: any) {
+  async getSpaces(userId: string, role: string, query: QuerySpacesDto) {
     const userObjId = this.toObjectId(userId);
     const filter = query.filter || 'all';
     const search = (query.q || '').trim();
@@ -267,11 +273,15 @@ export class LearningSpacesService {
         : null;
 
       const isMember = Boolean(
-        roleInComm || isAssignedTeacher || role === 'admin',
+        roleInComm || isAssignedTeacher || isPlatformAdmin(role),
       );
       const userRole =
         roleInComm ||
-        (isAssignedTeacher ? 'moderator' : role === 'admin' ? 'owner' : 'none');
+        (isAssignedTeacher
+          ? 'moderator'
+          : isPlatformAdmin(role)
+            ? 'owner'
+            : 'none');
 
       return {
         ...space,
@@ -319,7 +329,10 @@ export class LearningSpacesService {
    */
   async joinSpace(idOrSlug: string, userId: string) {
     const space = await this.resolveSpace(idOrSlug);
-    if (space.accessMode === 'restricted') {
+    if (
+      space.accessMode === 'restricted' ||
+      space.accessMode === 'invite_only'
+    ) {
       throw new ForbiddenException(
         'This Learning Space is restricted. Request an invitation from faculty or admin.',
       );
@@ -328,7 +341,7 @@ export class LearningSpacesService {
     const userObjId = this.toObjectId(userId);
     const communityId = space.communityId || space._id;
 
-    await this.membershipModel.updateOne(
+    const upsertResult: any = await this.membershipModel.updateOne(
       { communityId, userId: userObjId },
       {
         $setOnInsert: {
@@ -342,15 +355,21 @@ export class LearningSpacesService {
       { upsert: true },
     );
 
-    await this.spaceModel.updateOne(
-      { _id: space._id },
-      { $inc: { memberCount: 1 } },
-    );
-    if (space.communityId) {
-      await this.communityModel.updateOne(
-        { _id: space.communityId },
+    const isNewMembership =
+      Boolean(upsertResult?.upsertedCount && upsertResult.upsertedCount > 0) ||
+      Boolean(upsertResult?.upsertedId);
+
+    if (isNewMembership) {
+      await this.spaceModel.updateOne(
+        { _id: space._id },
         { $inc: { memberCount: 1 } },
       );
+      if (space.communityId) {
+        await this.communityModel.updateOne(
+          { _id: space.communityId },
+          { $inc: { memberCount: 1 } },
+        );
+      }
     }
 
     return { success: true, message: 'Successfully joined Learning Space' };
@@ -471,7 +490,7 @@ export class LearningSpacesService {
     idOrSlug: string,
     userId: string,
     role: string,
-    query: any,
+    query: QueryDiscussionsDto,
   ) {
     const space = await this.resolveSpace(idOrSlug);
     await this.checkSpaceAccess(space, userId, role);
@@ -579,7 +598,7 @@ export class LearningSpacesService {
     discussionId: string,
     userId: string,
     role: string,
-    query: any,
+    query: QueryRepliesDto,
   ) {
     const discObjId = this.toObjectId(discussionId);
     const discussion = await this.discussionModel.findById(discObjId);
@@ -710,13 +729,14 @@ export class LearningSpacesService {
 
     const communityId = space.communityId || space._id;
     const userObjId = this.toObjectId(userId);
+    const cleanUrl = assertOptionalSafeHttpUrl(dto.url, 'Resource URL', 2048);
 
     return this.resourceModel.create({
       communityId,
       title: sanitizeText(dto.title),
       description: sanitizeText(dto.description || ''),
       type: (dto.type as any) || 'link',
-      url: dto.url || '',
+      url: cleanUrl,
       targetId: dto.targetId || '',
       createdBy: userObjId,
     });
@@ -725,7 +745,12 @@ export class LearningSpacesService {
   /**
    * Get Space Members
    */
-  async getMembers(idOrSlug: string, userId: string, role: string, query: any) {
+  async getMembers(
+    idOrSlug: string,
+    userId: string,
+    role: string,
+    query: QuerySpaceMembersDto,
+  ) {
     const space = await this.resolveSpace(idOrSlug);
     await this.checkSpaceAccess(space, userId, role);
 

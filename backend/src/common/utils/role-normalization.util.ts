@@ -94,3 +94,20 @@ export function isCanonicalCommunityRole(
     CANONICAL_COMMUNITY_ROLES.includes(role as CanonicalCommunityRole)
   );
 }
+
+/**
+ * Unified admin check supporting legacy `role` ('admin' | 'superuser')
+ * and canonical `primaryRole` ('ADMIN') in a case-insensitive manner.
+ */
+export function isPlatformAdmin(
+  userOrRole?: { role?: unknown; primaryRole?: unknown } | string | null,
+): boolean {
+  if (!userOrRole) return false;
+  if (typeof userOrRole === 'string') {
+    return normalizeCanonicalPrimaryRole(userOrRole) === SYSTEM_ADMIN_ROLE;
+  }
+  return (
+    normalizeCanonicalPrimaryRole(userOrRole.role) === SYSTEM_ADMIN_ROLE ||
+    normalizeCanonicalPrimaryRole(userOrRole.primaryRole) === SYSTEM_ADMIN_ROLE
+  );
+}

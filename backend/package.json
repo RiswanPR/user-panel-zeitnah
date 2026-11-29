@@ -45,14 +45,14 @@
     "dotenv": "^17.4.2",
     "helmet": "^8.2.0",
     "ioredis": "^5.10.1",
-    "mongoose": "^9.6.2",
+    "mongoose": "^9.13.1",
     "multer": "^2.1.1",
     "passport": "^0.7.0",
     "passport-jwt": "^4.0.1",
     "reflect-metadata": "^0.2.2",
     "resend": "^6.12.3",
     "rxjs": "^7.8.1",
-    "sanitize-html": "^2.17.5",
+    "sanitize-html": "^2.18.2",
     "socket.io": "^4.8.3",
     "uuid": "^14.0.1"
   },
@@ -97,8 +97,18 @@
     "rootDir": "src",
     "testRegex": ".*\\.spec\\.ts$",
     "transform": {
-      "^.+\\.(t|j)s$": "ts-jest"
+      "^.+\\.(t|j)s$": [
+        "ts-jest",
+        {
+          "tsconfig": {
+            "allowJs": true
+          }
+        }
+      ]
     },
+    "transformIgnorePatterns": [
+      "node_modules/(?!(sanitize-html|htmlparser2|domhandler|domutils|domelementtype|dom-serializer|entities|escape-string-regexp)/)"
+    ],
     "collectCoverageFrom": [
       "**/*.(t|j)s"
     ],

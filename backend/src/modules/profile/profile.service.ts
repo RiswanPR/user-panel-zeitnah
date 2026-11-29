@@ -91,6 +91,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import {
   normalizeCanonicalPrimaryRole,
   CANONICAL_COMMUNITY_ROLES,
+  isPlatformAdmin,
 } from '../../common/utils/role-normalization.util';
 
 /**
@@ -2127,10 +2128,7 @@ export class ProfileService {
     newRole: string,
   ) {
     const admin = await this.userModel.findById(adminUserId);
-    const cleanAdminRole = String(admin.role || '')
-      .trim()
-      .toLowerCase();
-    if (cleanAdminRole !== 'admin' && cleanAdminRole !== 'superuser') {
+    if (!isPlatformAdmin(admin)) {
       throw new ForbiddenException('Only administrators can assign roles.');
     }
 
@@ -3065,11 +3063,7 @@ export class ProfileService {
     if (!request) throw new NotFoundException('Verification request not found');
 
     const isCandidateOwner = String(request.userId) === String(requesterUserId);
-    const cleanRequesterRole = String(requesterRole || '')
-      .trim()
-      .toLowerCase();
-    const isAdmin =
-      cleanRequesterRole === 'admin' || cleanRequesterRole === 'superuser';
+    const isAdmin = isPlatformAdmin(requesterRole);
 
     if (!isCandidateOwner && !isAdmin) {
       throw new ForbiddenException(

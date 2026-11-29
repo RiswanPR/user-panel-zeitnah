@@ -1,5 +1,6 @@
 import { Building2, CheckCircle2, MapPin, Globe, Users, ArrowUpRight } from "lucide-react";
 import { motion, useReducedMotion } from "framer-motion";
+import { toSafeExternalUrl } from "../../utils/courseUi";
 
 /**
  * OrganizationCard Component
@@ -80,9 +81,9 @@ export default function OrganizationCard({ org, organization }) {
           </span>
         </div>
 
-        {data.website && (
+        {toSafeExternalUrl(data.website) && (
           <a
-            href={data.website}
+            href={toSafeExternalUrl(data.website)}
             target="_blank"
             rel="noopener noreferrer"
             className="flex items-center gap-1 text-brand-mint hover:underline font-semibold text-xs shrink-0 cursor-pointer focus-ring rounded"

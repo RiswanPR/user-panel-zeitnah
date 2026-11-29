@@ -24,7 +24,7 @@ import { FileInterceptor, FilesInterceptor } from '@nestjs/platform-express';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { OptionalJwtAuthGuard } from '../../common/guards/optional-jwt-auth.guard';
 import { ProfileService } from './profile.service';
-import { UpdateProfileDto } from './dto/update-profile.dto';
+import { UpdateProfileDto, AssignUserRoleDto } from './dto/update-profile.dto';
 import { ClaimUsernameDto } from './dto/claim-username.dto';
 import { ExperienceDto } from './dto/experience.dto';
 import { EducationDto } from './dto/education.dto';
@@ -42,6 +42,7 @@ import {
 import { CreateTitleRequestDto } from './dto/create-title-request.dto';
 import { ProfessionalCatalogueService } from './services/professional-catalogue.service';
 import { CatalogueTitleRequestService } from './services/catalogue-title-request.service';
+import { isPlatformAdmin } from '../../common/utils/role-normalization.util';
 
 @Controller('profile')
 export class ProfileController {
@@ -253,15 +254,15 @@ export class ProfileController {
   async adminAssignRole(
     @Req() req: any,
     @Param('userId') targetUserId: string,
-    @Body('role') role: string,
+    @Body() body: AssignUserRoleDto,
   ) {
-    if (req.user?.role !== 'admin' && req.user?.role !== 'superuser') {
+    if (!isPlatformAdmin(req.user)) {
       throw new ForbiddenException('Only administrators can assign roles.');
     }
     return this.profileService.adminAssignRole(
       req.user.userId,
       targetUserId,
-      role,
+      body.role,
     );
   }
 
@@ -720,7 +721,7 @@ export class ProfileController {
     @Param('requestId') requestId: string,
     @Body() body: ReviewVerificationRequestDto,
   ) {
-    if (req.user?.role !== 'admin' && req.user?.role !== 'superuser') {
+    if (!isPlatformAdmin(req.user)) {
       throw new ForbiddenException(
         'Only platform administrators can review verification requests.',
       );

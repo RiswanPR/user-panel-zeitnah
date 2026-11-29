@@ -40,6 +40,27 @@ import { CommunityS3Service } from './community/services/community-s3.service';
 import { CommunityUploadController } from './community/controllers/community-upload.controller';
 import { MatchingService } from './matching/matching.service';
 import { MessagingService } from './messaging/messaging.service';
+import { AttachmentDto } from './messaging/dto/messaging.dto';
+import { CertificationDto } from './profile/dto/certification.dto';
+import { AssignUserRoleDto, UpdateProfileDto } from './profile/dto/update-profile.dto';
+import { CreateResourceDto } from './network/dto/learning-space.dto';
+import { CreateResourceDto as CommunityCreateResourceDto } from './network/dto/community.dto';
+import {
+  CreateOrganizationDto,
+  UpdateOrganizationDto,
+} from './organizations/dto/organization.dto';
+import {
+  ApplyJobDto,
+  UpdateApplicationStatusDto,
+} from './opportunities/dto/opportunity.dto';
+import { OpportunitiesService } from './opportunities/opportunities.service';
+import {
+  OpportunityStatus,
+  OpportunityVisibility,
+} from './opportunities/schemas/opportunity.schema';
+import { OpportunitiesService as NetworkOpportunitiesService } from './network/services/opportunities.service';
+import { LearningSpacesService } from './network/services/learning-spaces.service';
+import { isPlatformAdmin } from '../common/utils/role-normalization.util';
 
 describe('Security Hardening Regression Suite (P0-P2)', () => {
   describe('P0 Upload Magic-Byte, Extension & Content Validation', () => {
@@ -655,6 +676,274 @@ describe('Security Hardening Regression Suite (P0-P2)', () => {
       expect(mockSend.mock.calls[0][0].input.ContentDisposition).toBe(
         'attachment; filename="spec.pdf"',
       );
+    });
+  });
+
+  describe('Round 3 Audit Hardening: Strict URL DTOs, Network Orgs/Opps, Learning Spaces & Nested DTOs', () => {
+    it('rejects javascript:, data:, and ftp:// schemes across AttachmentDto, CertificationDto, ApplyJobDto, CreateResourceDto, and Organization DTOs while permitting blank optional URLs', async () => {
+      const pipe = new ValidationPipe({
+        whitelist: true,
+        forbidNonWhitelisted: true,
+        transform: true,
+      });
+
+      await expect(
+        pipe.transform(
+          { url: 'javascript:alert(1)', name: 'exploit.pdf' },
+          { type: 'body', metatype: AttachmentDto },
+        ),
+      ).rejects.toThrow(BadRequestException);
+
+      await expect(
+        pipe.transform(
+          {
+            name: 'BIM Cert',
+            issuer: 'Autodesk',
+            issueDate: '2025-01-01',
+            credentialUrl: 'data:text/html,<script>alert(1)</script>',
+          },
+          { type: 'body', metatype: CertificationDto },
+        ),
+      ).rejects.toThrow(BadRequestException);
+
+      await expect(
+        pipe.transform(
+          { resumeUrl: 'vbscript:msgbox(1)', coverNote: 'Hello' },
+          { type: 'body', metatype: ApplyJobDto },
+        ),
+      ).rejects.toThrow(BadRequestException);
+
+      await expect(
+        pipe.transform(
+          { title: 'Study Link', url: 'ftp://files.example.com/spec' },
+          { type: 'body', metatype: CreateResourceDto },
+        ),
+      ).rejects.toThrow(BadRequestException);
+
+      await expect(
+        pipe.transform(
+          { title: 'Community Link', type: 'link', url: 'javascript:alert(2)' },
+          { type: 'body', metatype: CommunityCreateResourceDto },
+        ),
+      ).rejects.toThrow(BadRequestException);
+
+      await expect(
+        pipe.transform(
+          { name: 'Test Corp', website: 'javascript:alert(1)' },
+          { type: 'body', metatype: CreateOrganizationDto },
+        ),
+      ).rejects.toThrow(BadRequestException);
+
+      await expect(
+        pipe.transform(
+          { linkedin: 'javascript:alert(2)' },
+          { type: 'body', metatype: UpdateOrganizationDto },
+        ),
+      ).rejects.toThrow(BadRequestException);
+
+      // Valid optional empty strings and valid https URLs should pass cleanly
+      const validCert = await pipe.transform(
+        {
+          name: 'BIM Cert',
+          issuer: 'Autodesk',
+          issueDate: '2025-01-01',
+          credentialUrl: '',
+        },
+        { type: 'body', metatype: CertificationDto },
+      );
+      expect(validCert.credentialUrl).toBeUndefined();
+
+      const validApply = await pipe.transform(
+        { resumeUrl: 'https://cdn.zeitnah.com/resume.pdf', coverNote: 'Hi' },
+        { type: 'body', metatype: ApplyJobDto },
+      );
+      expect(validApply.resumeUrl).toBe('https://cdn.zeitnah.com/resume.pdf');
+
+      const validAttachment = await pipe.transform(
+        { url: 'https://cdn.zeitnah.com/file.pdf', name: 'file.pdf' },
+        { type: 'body', metatype: AttachmentDto },
+      );
+      expect(validAttachment.url).toBe('https://cdn.zeitnah.com/file.pdf');
+    });
+
+    it('validates nested UpdateProfileDto objects, AssignUserRoleDto, UpdateApplicationStatusDto, and normalizes primaryRole ADMIN checks', async () => {
+      const pipe = new ValidationPipe({
+        whitelist: true,
+        forbidNonWhitelisted: true,
+        transform: true,
+      });
+
+      await expect(
+        pipe.transform({ role: '' }, { type: 'body', metatype: AssignUserRoleDto }),
+      ).rejects.toThrow(BadRequestException);
+
+      await expect(
+        pipe.transform(
+          { status: 'INVALID_STATUS' },
+          { type: 'body', metatype: UpdateApplicationStatusDto },
+        ),
+      ).rejects.toThrow(BadRequestException);
+
+      await expect(
+        pipe.transform(
+          { mentorship: { evilKey: 'injected' } },
+          { type: 'body', metatype: UpdateProfileDto },
+        ),
+      ).rejects.toThrow(BadRequestException);
+
+      expect(isPlatformAdmin({ primaryRole: 'ADMIN' })).toBe(true);
+      expect(isPlatformAdmin({ role: 'admin' })).toBe(true);
+      expect(isPlatformAdmin({ role: 'superuser' })).toBe(true);
+      expect(isPlatformAdmin({ primaryRole: 'STUDENT', role: 'student' })).toBe(
+        false,
+      );
+    });
+
+    it('blocks PRIVATE/unapproved orgs in NetworkOpportunitiesService and unpublished opportunities across both services', async () => {
+      const orgId = new Types.ObjectId();
+      const ownerId = new Types.ObjectId();
+      const oppId = new Types.ObjectId();
+      const strangerId = new Types.ObjectId();
+
+      const mockNetworkOrgModel: any = {
+        findOne: jest.fn().mockReturnValue({
+          lean: jest.fn().mockResolvedValue({
+            _id: orgId,
+            slug: 'private-org',
+            visibility: 'PRIVATE',
+            verificationStatus: 'VERIFIED',
+            createdBy: ownerId,
+          }),
+        }),
+      };
+      const mockNetworkMemberModel: any = {
+        findOne: jest.fn().mockResolvedValue(null),
+        countDocuments: jest.fn().mockResolvedValue(1),
+      };
+      const mockNetworkOppModel: any = {
+        findById: jest.fn().mockReturnValue({
+          populate: jest.fn().mockReturnValue({
+            lean: jest.fn().mockResolvedValue({
+              _id: oppId,
+              status: 'DRAFT',
+              visibility: 'PUBLIC',
+              organizationId: { _id: orgId, createdBy: ownerId },
+            }),
+          }),
+        }),
+        find: jest.fn().mockReturnValue({
+          sort: jest.fn().mockReturnValue({
+            lean: jest.fn().mockResolvedValue([]),
+          }),
+        }),
+      };
+
+      const networkOppService = new NetworkOpportunitiesService(
+        mockNetworkOrgModel,
+        mockNetworkMemberModel,
+        mockNetworkOppModel,
+      );
+
+      await expect(
+        networkOppService.getOrganizationBySlug(
+          'private-org',
+          strangerId.toHexString(),
+        ),
+      ).rejects.toThrow(ForbiddenException);
+
+      await expect(
+        networkOppService.getOpportunityById(
+          oppId.toHexString(),
+          strangerId.toHexString(),
+        ),
+      ).rejects.toThrow(ForbiddenException);
+
+      // Owner can access their private org
+      const ownerOrg = await networkOppService.getOrganizationBySlug(
+        'private-org',
+        ownerId.toHexString(),
+      );
+      expect(ownerOrg.slug).toBe('private-org');
+
+      // OpportunitiesService: blocks DRAFT opportunity for non-staff & guards invalid ObjectIds
+      const mockMainOppModel: any = {
+        findById: jest.fn().mockReturnValue({
+          populate: jest.fn().mockReturnValue({
+            lean: jest.fn().mockResolvedValue({
+              _id: oppId,
+              title: 'Hidden Role',
+              status: OpportunityStatus.DRAFT,
+              visibility: OpportunityVisibility.PUBLIC,
+              organizationId: orgId,
+              createdBy: ownerId,
+            }),
+          }),
+        }),
+      };
+      const mainOppService = new OpportunitiesService(
+        mockMainOppModel,
+        { findById: jest.fn().mockResolvedValue(null) } as any,
+        { findOne: jest.fn().mockResolvedValue(null) } as any,
+        undefined,
+        { findOne: jest.fn() } as any,
+      );
+
+      await expect(
+        mainOppService.getOpportunityById(
+          oppId.toHexString(),
+          strangerId.toHexString(),
+        ),
+      ).rejects.toThrow(ForbiddenException);
+
+      await expect(
+        mainOppService.updateStatus(ownerId.toHexString(), 'bad-id', {
+          status: OpportunityStatus.PUBLISHED,
+        } as any),
+      ).rejects.toThrow(BadRequestException);
+
+      await expect(
+        mainOppService.applyToJob(strangerId.toHexString(), 'bad-id', {}),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('rejects invite_only joins and prevents duplicate memberCount inflation in LearningSpacesService.joinSpace', async () => {
+      const spaceId = new Types.ObjectId();
+      const userId = new Types.ObjectId().toHexString();
+      const mockSpaceModel: any = {
+        findById: jest
+          .fn()
+          .mockResolvedValueOnce({ _id: spaceId, accessMode: 'invite_only' })
+          .mockResolvedValueOnce({ _id: spaceId, accessMode: 'open' }),
+        updateOne: jest.fn().mockResolvedValue({ modifiedCount: 1 }),
+      };
+      const mockCommunityModel: any = {
+        updateOne: jest.fn().mockResolvedValue({ modifiedCount: 1 }),
+      };
+      const mockMembershipModel: any = {
+        updateOne: jest
+          .fn()
+          .mockResolvedValue({ upsertedCount: 0, matchedCount: 1 }),
+      };
+
+      const spacesService = new LearningSpacesService(
+        mockSpaceModel,
+        mockCommunityModel,
+        mockMembershipModel,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+      );
+
+      await expect(
+        spacesService.joinSpace(spaceId.toHexString(), userId),
+      ).rejects.toThrow(ForbiddenException);
+
+      // Existing membership (upsertedCount: 0) must NOT increment memberCount
+      await spacesService.joinSpace(spaceId.toHexString(), userId);
+      expect(mockSpaceModel.updateOne).not.toHaveBeenCalled();
     });
   });
 });

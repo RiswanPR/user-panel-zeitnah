@@ -1,6 +1,6 @@
 import { Hammer, ExternalLink, Calendar, Plus, Layers, Image as ImageIcon, MapPin } from "lucide-react";
 import { Link } from "react-router-dom";
-import { getUploadUrl } from "../../utils/courseUi";
+import { getUploadUrl, toSafeExternalUrl } from "../../utils/courseUi";
 
 export default function ProfileProjectsSection({
   projects = [],
@@ -123,9 +123,9 @@ export default function ProfileProjectsSection({
                     <h3 className="text-base font-heading font-bold text-text-primary group-hover:text-brand-yellow transition-colors tracking-tight line-clamp-1">
                       {proj.title || "Untitled Deliverable"}
                     </h3>
-                    {proj.projectUrl && (
+                    {toSafeExternalUrl(proj.projectUrl) && (
                       <a
-                        href={proj.projectUrl}
+                        href={toSafeExternalUrl(proj.projectUrl)}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="text-text-muted hover:text-text-primary p-1 rounded-md transition-colors"

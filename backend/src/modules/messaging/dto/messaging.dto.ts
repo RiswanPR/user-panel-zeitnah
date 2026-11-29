@@ -10,20 +10,28 @@ import {
   IsDateString,
   ValidateNested,
   IsNumber,
+  IsUrl,
 } from 'class-validator';
 import { Type } from 'class-transformer';
 
 export class AttachmentDto {
   @IsString()
   @IsNotEmpty()
+  @IsUrl(
+    { protocols: ['http', 'https'], require_protocol: true },
+    { message: 'Attachment URL must be a valid http(s) URL.' },
+  )
+  @MaxLength(2048)
   url!: string;
 
   @IsString()
   @IsNotEmpty()
+  @MaxLength(255)
   name!: string;
 
   @IsString()
   @IsOptional()
+  @MaxLength(120)
   type?: string;
 
   @IsNumber()

@@ -27,6 +27,7 @@ import { organizationService } from '../../services/organizationService';
 import { opportunityService } from '../../services/opportunityService';
 import { useToast } from '../../components/ui/Toast';
 import { getErrorMessage } from '../../utils/errorMessage';
+import { toSafeExternalUrl } from '../../utils/courseUi';
 import CreateBusinessModal from './CreateBusinessModal';
 import EditBusinessModal from './EditBusinessModal';
 import CreateJobModal from './CreateJobModal';
@@ -1046,11 +1047,11 @@ export default function ManageBusiness() {
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-4 border-t border-border">
             <div>
               <span className="text-[11px] text-text-muted block">Website</span>
-              {activeBusiness?.website ? (
+              {toSafeExternalUrl(activeBusiness?.website) ? (
                 <a
-                  href={activeBusiness.website}
+                  href={toSafeExternalUrl(activeBusiness.website)}
                   target="_blank"
-                  rel="noreferrer"
+                  rel="noopener noreferrer"
                   className="text-xs text-brand-mint hover:underline font-semibold"
                 >
                   {activeBusiness.website}
@@ -1339,9 +1340,9 @@ export default function ManageBusiness() {
                       )}
 
                       {/* Resume button */}
-                      {app.resumeUrl ? (
+                      {toSafeExternalUrl(app.resumeUrl) ? (
                         <a
-                          href={app.resumeUrl}
+                          href={toSafeExternalUrl(app.resumeUrl)}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="flex items-center gap-1.5 px-3 py-1.5 min-h-[40px] rounded-xl bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-300 border border-cyan-500/25 text-xs font-semibold transition-colors"

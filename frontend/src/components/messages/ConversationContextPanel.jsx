@@ -28,7 +28,7 @@ import {
   ArrowLeft,
 } from 'lucide-react';
 import { messagingService } from '../../services/messagingService';
-import { getUploadUrl } from '../../utils/courseUi';
+import { getUploadUrl, toSafeExternalUrl } from '../../utils/courseUi';
 import EcosystemRoleBadge from '../network/EcosystemRoleBadge';
 import {
   getOtherParticipant,
@@ -263,15 +263,13 @@ export default function ConversationContextPanel({
         <div className="flex flex-col items-center text-center space-y-3">
           <div className="relative">
             <div
-              className={`w-20 h-20 rounded-full flex items-center justify-center overflow-hidden font-heading font-black text-xl shadow-xl transition-all ${
-                isOnline
-                  ? 'ring-2 ring-brand-mint/70 ring-offset-4 ring-offset-bg-base'
-                  : 'border-2 border-border'
-              } ${
-                avatarUrl
+              className={`w-20 h-20 rounded-full flex items-center justify-center overflow-hidden font-heading font-black text-xl shadow-xl transition-all ${isOnline
+                ? 'ring-2 ring-brand-mint/70 ring-offset-4 ring-offset-bg-base'
+                : 'border-2 border-border'
+                } ${avatarUrl
                   ? 'bg-surface-elevated'
                   : 'bg-surface-elevated text-brand-mint border border-border shadow-inner'
-              }`}
+                }`}
             >
               {avatarUrl ? (
                 <img
@@ -339,16 +337,14 @@ export default function ConversationContextPanel({
                 {/* Presence pill */}
                 <div className="pt-1.5">
                   <span
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-mono ${
-                      isOnline
-                        ? 'bg-brand-mint/15 text-brand-mint border border-brand-mint/30'
-                        : 'bg-surface-elevated/40 text-text-muted border border-border'
-                    }`}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-mono ${isOnline
+                      ? 'bg-brand-mint/15 text-brand-mint border border-brand-mint/30'
+                      : 'bg-surface-elevated/40 text-text-muted border border-border'
+                      }`}
                   >
                     <span
-                      className={`w-1.5 h-1.5 rounded-full ${
-                        isOnline ? 'bg-brand-mint animate-pulse' : 'bg-text-faint'
-                      }`}
+                      className={`w-1.5 h-1.5 rounded-full ${isOnline ? 'bg-brand-mint animate-pulse' : 'bg-text-faint'
+                        }`}
                     />
                     <span>{presenceText}</span>
                   </span>
@@ -460,11 +456,10 @@ export default function ConversationContextPanel({
                   role="tab"
                   aria-selected={activeMediaTab === 'members'}
                   onClick={() => setActiveMediaTab('members')}
-                  className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
-                    activeMediaTab === 'members'
-                      ? 'bg-surface-card text-text-primary shadow-sm font-bold border border-border/50'
-                      : 'text-text-muted hover:text-text-primary'
-                  }`}
+                  className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${activeMediaTab === 'members'
+                    ? 'bg-surface-card text-text-primary shadow-sm font-bold border border-border/50'
+                    : 'text-text-muted hover:text-text-primary'
+                    }`}
                 >
                   Members ({groupParticipants.length})
                 </button>
@@ -474,11 +469,10 @@ export default function ConversationContextPanel({
                 role="tab"
                 aria-selected={activeMediaTab === 'pinned'}
                 onClick={() => setActiveMediaTab('pinned')}
-                className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
-                  activeMediaTab === 'pinned'
-                    ? 'bg-surface-card text-text-primary shadow-sm font-bold border border-border/50'
-                    : 'text-text-muted hover:text-text-primary'
-                }`}
+                className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${activeMediaTab === 'pinned'
+                  ? 'bg-surface-card text-text-primary shadow-sm font-bold border border-border/50'
+                  : 'text-text-muted hover:text-text-primary'
+                  }`}
               >
                 Pinned ({pinnedList.length})
               </button>
@@ -487,11 +481,10 @@ export default function ConversationContextPanel({
                 role="tab"
                 aria-selected={activeMediaTab === 'media'}
                 onClick={() => setActiveMediaTab('media')}
-                className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
-                  activeMediaTab === 'media'
-                    ? 'bg-surface-card text-text-primary shadow-sm font-bold border border-border/50'
-                    : 'text-text-muted hover:text-text-primary'
-                }`}
+                className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${activeMediaTab === 'media'
+                  ? 'bg-surface-card text-text-primary shadow-sm font-bold border border-border/50'
+                  : 'text-text-muted hover:text-text-primary'
+                  }`}
               >
                 Media ({mediaList.length})
               </button>
@@ -500,11 +493,10 @@ export default function ConversationContextPanel({
                 role="tab"
                 aria-selected={activeMediaTab === 'files'}
                 onClick={() => setActiveMediaTab('files')}
-                className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
-                  activeMediaTab === 'files'
-                    ? 'bg-surface-card text-text-primary shadow-sm font-bold border border-border/50'
-                    : 'text-text-muted hover:text-text-primary'
-                }`}
+                className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${activeMediaTab === 'files'
+                  ? 'bg-surface-card text-text-primary shadow-sm font-bold border border-border/50'
+                  : 'text-text-muted hover:text-text-primary'
+                  }`}
               >
                 Files ({fileList.length})
               </button>
@@ -513,11 +505,10 @@ export default function ConversationContextPanel({
                 role="tab"
                 aria-selected={activeMediaTab === 'links'}
                 onClick={() => setActiveMediaTab('links')}
-                className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
-                  activeMediaTab === 'links'
-                    ? 'bg-surface-card text-text-primary shadow-sm font-bold border border-border/50'
-                    : 'text-text-muted hover:text-text-primary'
-                }`}
+                className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${activeMediaTab === 'links'
+                  ? 'bg-surface-card text-text-primary shadow-sm font-bold border border-border/50'
+                  : 'text-text-muted hover:text-text-primary'
+                  }`}
               >
                 Links ({linkList.length})
               </button>
@@ -778,28 +769,32 @@ export default function ConversationContextPanel({
               </div>
             ) : (
               <div className="space-y-1.5 max-h-48 overflow-y-auto" role="tabpanel">
-                {fileList.map((f, idx) => (
-                  <a
-                    key={idx}
-                    href={getUploadUrl(f.url)}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="p-2.5 rounded-xl bg-surface-elevated/30 hover:bg-surface-elevated/50 border border-border flex items-center justify-between gap-2 text-xs text-text-secondary hover:text-text-primary transition-all group"
-                  >
-                    <div className="flex items-center gap-2 min-w-0">
-                      <FileText className="w-4 h-4 text-brand-mint shrink-0" />
-                      <div className="min-w-0">
-                        <p className="truncate font-semibold text-xs text-text-primary">{f.name}</p>
-                        {f.size > 0 && (
-                          <p className="text-[10px] text-text-faint font-mono">
-                            {formatFileSize(f.size)}
-                          </p>
-                        )}
+                {fileList.map((f, idx) => {
+                  const safeUrl = getUploadUrl(f.url);
+                  if (!safeUrl) return null;
+                  return (
+                    <a
+                      key={idx}
+                      href={safeUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="p-2.5 rounded-xl bg-surface-elevated/30 hover:bg-surface-elevated/50 border border-border flex items-center justify-between gap-2 text-xs text-text-secondary hover:text-text-primary transition-all group"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <FileText className="w-4 h-4 text-brand-mint shrink-0" />
+                        <div className="min-w-0">
+                          <p className="truncate font-semibold text-xs text-text-primary">{f.name}</p>
+                          {f.size > 0 && (
+                            <p className="text-[10px] text-text-faint font-mono">
+                              {formatFileSize(f.size)}
+                            </p>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                    <Download className="w-3.5 h-3.5 text-text-muted group-hover:text-text-primary shrink-0" />
-                  </a>
-                ))}
+                      <Download className="w-3.5 h-3.5 text-text-muted group-hover:text-text-primary shrink-0" />
+                    </a>
+                  );
+                })}
               </div>
             )
           )}
@@ -832,16 +827,18 @@ export default function ConversationContextPanel({
                         >
                           <ArrowRight className="w-3.5 h-3.5" />
                         </button>
-                        <a
-                          href={l.url}
-                          target="_blank"
-                          rel="noreferrer noopener"
-                          className="p-1 min-w-[28px] min-h-[28px] flex items-center justify-center text-text-muted hover:text-brand-mint hover:bg-surface-elevated rounded-lg transition-colors"
-                          title="Open link"
-                          aria-label="Open link in new tab"
-                        >
-                          <ExternalLink className="w-3.5 h-3.5" />
-                        </a>
+                        {toSafeExternalUrl(l.url) && (
+                          <a
+                            href={toSafeExternalUrl(l.url)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="p-1 min-w-[28px] min-h-[28px] flex items-center justify-center text-text-muted hover:text-brand-mint hover:bg-surface-elevated rounded-lg transition-colors"
+                            title="Open link"
+                            aria-label="Open link in new tab"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                          </a>
+                        )}
                       </div>
                     </div>
                     <p className="text-[11px] text-text-muted font-mono truncate">{l.url}</p>

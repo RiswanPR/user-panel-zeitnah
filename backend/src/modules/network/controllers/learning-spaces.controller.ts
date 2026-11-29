@@ -17,7 +17,12 @@ import {
   CreateReplyDto,
   CreateSpaceAnnouncementDto,
   CreateResourceDto,
+  QuerySpacesDto,
+  QueryDiscussionsDto,
+  QueryRepliesDto,
+  QuerySpaceMembersDto,
 } from '../dto/learning-space.dto';
+import { isPlatformAdmin } from '../../../common/utils/role-normalization.util';
 
 @ApiTags('Learning Spaces')
 @ApiBearerAuth()
@@ -31,12 +36,13 @@ export class LearningSpacesController {
   }
 
   private getUserRole(req: any): string {
-    return req.user?.role || 'student';
+    if (isPlatformAdmin(req.user)) return 'admin';
+    return req.user?.primaryRole || req.user?.role || 'student';
   }
 
   @Get('spaces')
   @ApiOperation({ summary: 'Get learning spaces for user' })
-  async getSpaces(@Req() req, @Query() query: any) {
+  async getSpaces(@Req() req: any, @Query() query: QuerySpacesDto) {
     return this.spacesService.getSpaces(
       this.getUserId(req),
       this.getUserRole(req),
@@ -94,9 +100,9 @@ export class LearningSpacesController {
   @Get('spaces/:idOrSlug/discussions')
   @ApiOperation({ summary: 'Get space discussions' })
   async getDiscussions(
-    @Req() req,
+    @Req() req: any,
     @Param('idOrSlug') idOrSlug: string,
-    @Query() query: any,
+    @Query() query: QueryDiscussionsDto,
   ) {
     return this.spacesService.getDiscussions(
       idOrSlug,
@@ -133,7 +139,11 @@ export class LearningSpacesController {
 
   @Get('discussions/:id/replies')
   @ApiOperation({ summary: 'Get discussion replies' })
-  async getReplies(@Req() req, @Param('id') id: string, @Query() query: any) {
+  async getReplies(
+    @Req() req: any,
+    @Param('id') id: string,
+    @Query() query: QueryRepliesDto,
+  ) {
     return this.spacesService.getReplies(
       id,
       this.getUserId(req),
@@ -185,9 +195,9 @@ export class LearningSpacesController {
   @Get('spaces/:idOrSlug/members')
   @ApiOperation({ summary: 'Get space members' })
   async getMembers(
-    @Req() req,
+    @Req() req: any,
     @Param('idOrSlug') idOrSlug: string,
-    @Query() query: any,
+    @Query() query: QuerySpaceMembersDto,
   ) {
     return this.spacesService.getMembers(
       idOrSlug,

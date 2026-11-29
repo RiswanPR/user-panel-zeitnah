@@ -13,17 +13,18 @@ import {
 import { Throttle } from '@nestjs/throttler';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { OptionalJwtAuthGuard } from '../../common/guards/optional-jwt-auth.guard';
+import { OpportunitiesService } from './opportunities.service';
 import {
-  OpportunitiesService,
   CreateOpportunityDto,
   UpdateOpportunityDto,
   QueryOpportunitiesDto,
-} from './opportunities.service';
+  ApplyJobDto,
+  UpdateApplicationStatusDto,
+} from './dto/opportunity.dto';
 
 import { SendOpportunityDto } from './dto/send-opportunity.dto';
 import { DeclineOpportunityDto } from './dto/opportunity-response.dto';
 import { UpdateOpportunityStatusDto } from './dto/update-opportunity-status.dto';
-import { JobApplicationStatus } from './schemas/job-application.schema';
 
 @Controller('opportunities')
 export class OpportunitiesController {
@@ -76,7 +77,7 @@ export class OpportunitiesController {
   async updateApplicationStatus(
     @Req() req: any,
     @Param('applicationId') applicationId: string,
-    @Body() body: { status: JobApplicationStatus },
+    @Body() body: UpdateApplicationStatusDto,
   ) {
     return this.oppService.updateApplicationStatus(
       req.user.userId,
@@ -237,7 +238,7 @@ export class OpportunitiesController {
   async applyToJob(
     @Req() req: any,
     @Param('id') id: string,
-    @Body() body: { resumeUrl?: string; coverNote?: string },
+    @Body() body: ApplyJobDto,
   ) {
     return this.oppService.applyToJob(req.user.userId, id, body);
   }

@@ -1873,7 +1873,7 @@ export default function ChatArea({ conversationId, onBack }) {
                                   key={dIdx}
                                   href={getUploadUrl(att.url)}
                                   target="_blank"
-                                  rel="noreferrer"
+                                  rel="noopener noreferrer"
                                   onClick={(e) => e.stopPropagation()}
                                   className={`flex items-center gap-2.5 p-2.5 rounded-xl border transition-all ${
                                     isMe
@@ -2837,15 +2837,17 @@ export default function ChatArea({ conversationId, onBack }) {
                       <FileText className="w-4 h-4 text-brand-mint shrink-0" />
                       <span className="font-semibold text-text-primary truncate">{att.name}</span>
                     </div>
-                    <a
-                      href={getUploadUrl(att.url)}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="px-3 py-1.5 rounded-xl bg-surface-elevated hover:bg-surface-elevated/80 text-brand-mint border border-border text-xs font-semibold flex items-center gap-1.5 transition-colors"
-                    >
-                      <Download className="w-3.5 h-3.5" />
-                      <span>Download</span>
-                    </a>
+                    {getUploadUrl(att.url) && (
+                      <a
+                        href={getUploadUrl(att.url)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-3 py-1.5 rounded-xl bg-surface-elevated hover:bg-surface-elevated/80 text-brand-mint border border-border text-xs font-semibold flex items-center gap-1.5 transition-colors"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>Download</span>
+                      </a>
+                    )}
                   </div>
                 ))}
               </div>

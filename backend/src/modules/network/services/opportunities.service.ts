@@ -2,6 +2,7 @@ import {
   Injectable,
   NotFoundException,
   BadRequestException,
+  ForbiddenException,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
@@ -22,6 +23,7 @@ import {
   QueryOrganizationsDto,
 } from '../dto/opportunity.dto';
 import { escapeRegex } from '../../../common/utils/regex.util';
+import { isPlatformAdmin } from '../../../common/utils/role-normalization.util';
 
 @Injectable()
 export class OpportunitiesService {
@@ -99,15 +101,65 @@ export class OpportunitiesService {
     };
   }
 
+  private async isAuthorizedOrgViewer(
+    org: any,
+    viewerUserId?: string,
+    viewerUser?: any,
+    allowedRoles?: string[],
+  ): Promise<boolean> {
+    if (isPlatformAdmin(viewerUser)) {
+      return true;
+    }
+    if (!viewerUserId || !Types.ObjectId.isValid(viewerUserId)) {
+      return false;
+    }
+    if (org?.createdBy && String(org.createdBy) === String(viewerUserId)) {
+      return true;
+    }
+    const query: any = {
+      organizationId: org._id || org,
+      userId: new Types.ObjectId(viewerUserId),
+      status: 'ACTIVE',
+    };
+    if (allowedRoles?.length) {
+      query.role = { $in: allowedRoles };
+    }
+    const membership = await this.orgMemberModel.findOne(query);
+    return Boolean(membership);
+  }
+
   /**
    * Get single organization details by slug
    */
-  async getOrganizationBySlug(slug: string) {
-    const org = await this.orgModel
-      .findOne({ slug: slug.toLowerCase() })
+  async getOrganizationBySlug(
+    slug: string,
+    viewerUserId?: string,
+    viewerUser?: any,
+  ) {
+    const org: any = await this.orgModel
+      .findOne({ slug: slug.toLowerCase().trim() })
       .lean();
     if (!org) {
       throw new NotFoundException('Organization not found');
+    }
+
+    const isApproved =
+      org.status === 'APPROVED' ||
+      org.verificationStatus === 'VERIFIED' ||
+      (org.status === undefined &&
+        org.verificationStatus !== 'PENDING' &&
+        org.verificationStatus !== 'REVOKED');
+    const isPrivate = org.visibility === 'PRIVATE';
+    const isAuthorizedViewer = await this.isAuthorizedOrgViewer(
+      org,
+      viewerUserId,
+      viewerUser,
+    );
+
+    if ((!isApproved || isPrivate) && !isAuthorizedViewer) {
+      throw new ForbiddenException(
+        'This organization is private or not publicly available',
+      );
     }
 
     const [memberCount, opportunities] = await Promise.all([
@@ -116,7 +168,11 @@ export class OpportunitiesService {
         status: 'ACTIVE',
       }),
       this.oppModel
-        .find({ organizationId: org._id, status: 'PUBLISHED' })
+        .find({
+          organizationId: org._id,
+          status: 'PUBLISHED',
+          visibility: { $ne: 'PRIVATE' },
+        })
         .sort({ publishedAt: -1 })
         .lean(),
     ]);
@@ -177,18 +233,50 @@ export class OpportunitiesService {
   /**
    * Get single opportunity detail
    */
-  async getOpportunityById(id: string) {
+  async getOpportunityById(
+    id: string,
+    viewerUserId?: string,
+    viewerUser?: any,
+  ) {
     const oppObjId = this.toObjectId(id);
-    const opp = await this.oppModel
+    const opp: any = await this.oppModel
       .findById(oppObjId)
       .populate(
         'organizationId',
-        'name slug logo description verificationStatus industry location website',
+        'name slug logo description verificationStatus industry location website status visibility createdBy',
       )
       .lean();
 
     if (!opp) {
       throw new NotFoundException('Opportunity not found');
+    }
+
+    const isPubliclyVisible =
+      (opp.status === 'PUBLISHED' || opp.status === undefined) &&
+      opp.visibility !== 'PRIVATE';
+
+    if (!isPubliclyVisible) {
+      const isCreator =
+        viewerUserId &&
+        opp.createdBy &&
+        String(opp.createdBy) === String(viewerUserId);
+      const orgRef = opp.organizationId || {};
+      const isAuthorizedOrgStaff =
+        isCreator ||
+        (orgRef._id
+          ? await this.isAuthorizedOrgViewer(
+              orgRef,
+              viewerUserId,
+              viewerUser,
+              ['OWNER', 'ADMIN', 'RECRUITER'],
+            )
+          : isPlatformAdmin(viewerUser));
+
+      if (!isAuthorizedOrgStaff) {
+        throw new ForbiddenException(
+          'This opportunity is not publicly available',
+        );
+      }
     }
 
     return opp;

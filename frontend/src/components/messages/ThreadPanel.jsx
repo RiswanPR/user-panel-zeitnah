@@ -15,6 +15,7 @@ import {
 import { messagingService } from '../../services/messagingService';
 import { useToast } from '../ui/Toast';
 import MentionAutocomplete from './MentionAutocomplete';
+import { getUploadUrl } from '../../utils/courseUi';
 
 const QUICK_EMOJIS = ['👍', '❤️', '🔥', '🎉', '💡', '👀'];
 
@@ -340,19 +341,23 @@ export default function ThreadPanel({
             {/* Root attachments */}
             {currentRoot.attachments?.length > 0 && (
               <div className="space-y-1.5 pt-1">
-                {currentRoot.attachments.map((att, aIdx) => (
-                  <a
-                    key={aIdx}
-                    href={att.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="flex items-center gap-2 p-2 rounded-lg bg-surface-elevated/60 border border-border hover:border-brand-mint/40 transition-colors text-xs text-text-primary"
-                  >
-                    <FileText className="w-4 h-4 text-brand-mint flex-shrink-0" />
-                    <span className="truncate flex-1">{att.name}</span>
-                    <Download className="w-3.5 h-3.5 text-text-muted" />
-                  </a>
-                ))}
+                {currentRoot.attachments.map((att, aIdx) => {
+                  const safeUrl = getUploadUrl(att.url);
+                  if (!safeUrl) return null;
+                  return (
+                    <a
+                      key={aIdx}
+                      href={safeUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex items-center gap-2 p-2 rounded-lg bg-surface-elevated/60 border border-border hover:border-brand-mint/40 transition-colors text-xs text-text-primary"
+                    >
+                      <FileText className="w-4 h-4 text-brand-mint flex-shrink-0" />
+                      <span className="truncate flex-1">{att.name}</span>
+                      <Download className="w-3.5 h-3.5 text-text-muted" />
+                    </a>
+                  );
+                })}
               </div>
             )}
 
@@ -443,23 +448,27 @@ export default function ThreadPanel({
 
                     {reply.attachments?.length > 0 && (
                       <div className="space-y-1 mt-2">
-                        {reply.attachments.map((att, aIdx) => (
-                          <a
-                            key={aIdx}
-                            href={att.url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className={`flex items-center gap-2 p-1.5 rounded-lg border transition-colors text-[11px] ${
-                              isOwn
-                                ? 'bg-black/10 hover:bg-black/15 border-black/20 text-[#07130E]'
-                                : 'bg-surface-elevated/60 hover:bg-surface-elevated border-border text-text-primary'
-                            }`}
-                          >
-                            <FileText className={`w-3.5 h-3.5 flex-shrink-0 ${isOwn ? 'text-[#07130E]' : 'text-brand-mint'}`} />
-                            <span className="truncate flex-1">{att.name}</span>
-                            <Download className={`w-3 h-3 ${isOwn ? 'text-[#07130E]/70' : 'text-text-muted'}`} />
-                          </a>
-                        ))}
+                        {reply.attachments.map((att, aIdx) => {
+                          const safeUrl = getUploadUrl(att.url);
+                          if (!safeUrl) return null;
+                          return (
+                            <a
+                              key={aIdx}
+                              href={safeUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className={`flex items-center gap-2 p-1.5 rounded-lg border transition-colors text-[11px] ${
+                                isOwn
+                                  ? 'bg-black/10 hover:bg-black/15 border-black/20 text-[#07130E]'
+                                  : 'bg-surface-elevated/60 hover:bg-surface-elevated border-border text-text-primary'
+                              }`}
+                            >
+                              <FileText className={`w-3.5 h-3.5 flex-shrink-0 ${isOwn ? 'text-[#07130E]' : 'text-brand-mint'}`} />
+                              <span className="truncate flex-1">{att.name}</span>
+                              <Download className={`w-3 h-3 ${isOwn ? 'text-[#07130E]/70' : 'text-text-muted'}`} />
+                            </a>
+                          );
+                        })}
                       </div>
                     )}
                   </div>

@@ -1,13 +1,388 @@
 import {
   IsOptional,
   IsString,
+  IsNotEmpty,
   IsArray,
+  IsNumber,
   MaxLength,
   ArrayMaxSize,
   IsBoolean,
   ValidateNested,
 } from 'class-validator';
 import { Type } from 'class-transformer';
+
+export class AssignUserRoleDto {
+  @IsString({ message: 'role must be a string.' })
+  @IsNotEmpty({ message: 'role is required.' })
+  @MaxLength(50, { message: 'role must not exceed 50 characters.' })
+  role!: string;
+}
+
+export class MentorshipPreferencesDto {
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  topics?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  expertise?: string[];
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  bio?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  available?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  isAvailableForMentorship?: boolean;
+
+  @IsOptional()
+  @IsNumber()
+  @Type(() => Number)
+  maxMentees?: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  availabilityNotes?: string;
+}
+
+export class RecruiterContextDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  organizationId?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  companyName?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  currentPosition?: string;
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  specializations?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  hiringInterests?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  opportunityTypes?: string[];
+}
+
+export class EducatorContextDto {
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  subjects?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  expertise?: string[];
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(150)
+  institution?: string;
+}
+
+export class StructuredSkillsDto {
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  technicalSkills?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  softwareSkills?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  industrySkills?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  professionalSkills?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  technical?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  software?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  industry?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  professional?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  softwareTools?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  technicalCalculations?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  industryStandards?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  professionalLeadership?: string[];
+}
+
+export class ExpectedSalaryRangeDto {
+  @IsOptional()
+  @IsNumber()
+  @Type(() => Number)
+  min?: number;
+
+  @IsOptional()
+  @IsNumber()
+  @Type(() => Number)
+  max?: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(15)
+  currency?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(30)
+  period?: string;
+}
+
+export class LegacyExpectedSalaryDto {
+  @IsOptional()
+  min?: number | string;
+
+  @IsOptional()
+  max?: number | string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(15)
+  currency?: string;
+}
+
+export class CareerPreferencesDto {
+  @IsOptional()
+  @IsBoolean()
+  openToOpportunities?: boolean;
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  preferredRoles?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  preferredSectors?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  preferredLocations?: string[];
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(50)
+  preferredWorkMode?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(50)
+  preferredEmploymentType?: string;
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => ExpectedSalaryRangeDto)
+  expectedSalaryRange?: ExpectedSalaryRangeDto;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  availability?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(50)
+  recruiterDiscovery?: string;
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  targetRoles?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  preferredInfrastructureSectors?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  workModes?: string[];
+
+  @IsOptional()
+  @IsBoolean()
+  activelyLooking?: boolean;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  noticePeriod?: string;
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => LegacyExpectedSalaryDto)
+  expectedSalary?: LegacyExpectedSalaryDto;
+
+  @IsOptional()
+  expectedContractRate?: any;
+
+  @IsOptional()
+  @IsBoolean()
+  openToRelocation?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  visaSponsorshipRequired?: boolean;
+}
+
+export class PrivacySettingsDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(30)
+  experience?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(30)
+  education?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(30)
+  projects?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(30)
+  certifications?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(30)
+  careerPreferences?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(30)
+  contactInfo?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(30)
+  messaging?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  readReceipts?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  onlinePresence?: boolean;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(30)
+  experienceVisibility?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(30)
+  educationVisibility?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(30)
+  projectsVisibility?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(30)
+  certificationsVisibility?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(30)
+  careerPreferencesVisibility?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(30)
+  contactInfoVisibility?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  hideSalaryPreferences?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  hideContactInfoFromPublic?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  showEmailToConnectionsOnly?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  showPhoneToConnectionsOnly?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  allowRecommendationRequests?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  showExactLocationToPublic?: boolean;
+}
 
 export class UpdateProfessionalIdentityDto {
   @IsString({ message: 'departmentId must be a string.' })
@@ -103,19 +478,18 @@ export class UpdateProfileDto {
   professionalInterests?: string[];
 
   @IsOptional()
+  @IsBoolean()
   discoverableToRecruiters?: boolean;
 
   @IsOptional()
   @IsString()
+  @MaxLength(30)
   profileVisibility?: string;
 
   @IsOptional()
-  mentorship?: {
-    topics?: string[];
-    expertise?: string[];
-    bio?: string;
-    available?: boolean;
-  };
+  @ValidateNested()
+  @Type(() => MentorshipPreferencesDto)
+  mentorship?: MentorshipPreferencesDto;
 
   @IsOptional()
   @IsString()
@@ -130,21 +504,14 @@ export class UpdateProfileDto {
   currentPosition?: string;
 
   @IsOptional()
-  recruiterContext?: {
-    organizationId?: string;
-    companyName?: string;
-    currentPosition?: string;
-    specializations?: string[];
-    hiringInterests?: string[];
-    opportunityTypes?: string[];
-  };
+  @ValidateNested()
+  @Type(() => RecruiterContextDto)
+  recruiterContext?: RecruiterContextDto;
 
   @IsOptional()
-  educatorContext?: {
-    subjects?: string[];
-    expertise?: string[];
-    institution?: string;
-  };
+  @ValidateNested()
+  @Type(() => EducatorContextDto)
+  educatorContext?: EducatorContextDto;
 
   @IsOptional()
   @IsString()
@@ -167,80 +534,22 @@ export class UpdateProfileDto {
   preferredLocations?: string[];
 
   @IsOptional()
+  @IsNumber()
+  @Type(() => Number)
   yearsOfExperience?: number;
 
   @IsOptional()
-  structuredSkills?: {
-    technicalSkills?: string[];
-    softwareSkills?: string[];
-    industrySkills?: string[];
-    professionalSkills?: string[];
-    // Legacy / alternative keys for backward compatibility
-    technical?: string[];
-    software?: string[];
-    industry?: string[];
-    professional?: string[];
-    softwareTools?: string[];
-    technicalCalculations?: string[];
-    industryStandards?: string[];
-    professionalLeadership?: string[];
-  };
+  @ValidateNested()
+  @Type(() => StructuredSkillsDto)
+  structuredSkills?: StructuredSkillsDto;
 
   @IsOptional()
-  careerPreferences?: {
-    openToOpportunities?: boolean;
-    preferredRoles?: string[];
-    preferredSectors?: string[];
-    preferredLocations?: string[];
-    preferredWorkMode?: string;
-    preferredEmploymentType?: string;
-    expectedSalaryRange?: {
-      min?: number;
-      max?: number;
-      currency?: string;
-      period?: string;
-    };
-    availability?: string;
-    recruiterDiscovery?: string;
-    // Legacy / alternative keys for backward compatibility
-    targetRoles?: string[];
-    preferredInfrastructureSectors?: string[];
-    workModes?: string[];
-    activelyLooking?: boolean;
-    noticePeriod?: string;
-    expectedSalary?: {
-      min?: number | string;
-      max?: number | string;
-      currency?: string;
-    };
-    expectedContractRate?: any;
-    openToRelocation?: boolean;
-    visaSponsorshipRequired?: boolean;
-  };
+  @ValidateNested()
+  @Type(() => CareerPreferencesDto)
+  careerPreferences?: CareerPreferencesDto;
 
   @IsOptional()
-  privacySettings?: {
-    experience?: string;
-    education?: string;
-    projects?: string;
-    certifications?: string;
-    careerPreferences?: string;
-    contactInfo?: string;
-    messaging?: string;
-    readReceipts?: boolean;
-    onlinePresence?: boolean;
-    // Legacy / alternative keys for backward compatibility
-    experienceVisibility?: string;
-    educationVisibility?: string;
-    projectsVisibility?: string;
-    certificationsVisibility?: string;
-    careerPreferencesVisibility?: string;
-    contactInfoVisibility?: string;
-    hideSalaryPreferences?: boolean;
-    hideContactInfoFromPublic?: boolean;
-    showEmailToConnectionsOnly?: boolean;
-    showPhoneToConnectionsOnly?: boolean;
-    allowRecommendationRequests?: boolean;
-    showExactLocationToPublic?: boolean;
-  };
+  @ValidateNested()
+  @Type(() => PrivacySettingsDto)
+  privacySettings?: PrivacySettingsDto;
 }

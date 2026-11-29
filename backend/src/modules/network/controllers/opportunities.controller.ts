@@ -1,4 +1,4 @@
-import { Controller, Get, Param, Query, UseGuards } from '@nestjs/common';
+import { Controller, Get, Param, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../../../common/guards/jwt-auth.guard';
 import { OpportunitiesService } from '../services/opportunities.service';
@@ -22,8 +22,8 @@ export class OpportunitiesController {
 
   @Get('organizations/:slug')
   @ApiOperation({ summary: 'Get organization profile by slug' })
-  async getOrganizationBySlug(@Param('slug') slug: string) {
-    return this.oppService.getOrganizationBySlug(slug);
+  async getOrganizationBySlug(@Param('slug') slug: string, @Req() req: any) {
+    return this.oppService.getOrganizationBySlug(slug, req.user?.userId, req.user);
   }
 
   @Get('opportunities')
@@ -34,7 +34,7 @@ export class OpportunitiesController {
 
   @Get('opportunities/:id')
   @ApiOperation({ summary: 'Get opportunity detail' })
-  async getOpportunityById(@Param('id') id: string) {
-    return this.oppService.getOpportunityById(id);
+  async getOpportunityById(@Param('id') id: string, @Req() req: any) {
+    return this.oppService.getOpportunityById(id, req.user?.userId, req.user);
   }
 }

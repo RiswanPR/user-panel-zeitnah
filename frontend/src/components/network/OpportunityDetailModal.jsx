@@ -1,4 +1,5 @@
 import { X, Building2, MapPin, CheckCircle2, Briefcase, Calendar, Globe } from "lucide-react";
+import { toSafeExternalUrl } from "../../utils/courseUi";
 
 export default function OpportunityDetailModal({ opportunity, onClose }) {
   if (!opportunity) return null;
@@ -84,9 +85,9 @@ export default function OpportunityDetailModal({ opportunity, onClose }) {
                 <span className="text-xs font-semibold text-text-primary uppercase tracking-wider">
                   About {org.name}
                 </span>
-                {org.website && (
+                {toSafeExternalUrl(org.website) && (
                   <a
-                    href={org.website}
+                    href={toSafeExternalUrl(org.website)}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-1 text-xs text-mint hover:underline"

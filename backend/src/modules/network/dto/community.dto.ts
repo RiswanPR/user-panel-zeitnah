@@ -9,8 +9,10 @@ import {
   MinLength,
   IsArray,
   IsBoolean,
+  IsUrl,
 } from 'class-validator';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
+import { emptyStringToUndefined } from '../../../common/utils/url-validation.util';
 import {
   CommunityType,
   CommunityVisibility,
@@ -170,8 +172,13 @@ export class CreateResourceDto {
   @IsString()
   targetId?: string;
 
+  @Transform(emptyStringToUndefined)
   @IsOptional()
-  @IsString()
+  @IsUrl(
+    { protocols: ['http', 'https'], require_protocol: true },
+    { message: 'Resource URL must be a valid http(s) URL.' },
+  )
+  @MaxLength(2048)
   url?: string;
 }
 

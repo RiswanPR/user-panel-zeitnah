@@ -52,62 +52,23 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { ModerationService } from '../moderation/moderation.service';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
 import { MatchingService } from '../matching/matching.service';
+import { isPlatformAdmin } from '../../common/utils/role-normalization.util';
+import { assertOptionalSafeHttpUrl } from '../../common/utils/url-validation.util';
+import {
+  CreateOpportunityDto,
+  UpdateOpportunityDto,
+  QueryOpportunitiesDto,
+  ApplyJobDto,
+  UpdateApplicationStatusDto,
+} from './dto/opportunity.dto';
 
-export interface CreateOpportunityDto {
-  organizationId: string;
-  title: string;
-  description?: string;
-  type?: OpportunityType;
-  jobType?: string;
-  employmentType?: string;
-  discipline?: string;
-  specialization?: string;
-  infrastructureSector?: string;
-  minYearsExperience?: number;
-  maxYearsExperience?: number;
-  requiredSkills?: string[];
-  preferredSkills?: string[];
-  requiredSoftware?: string[];
-  preferredSoftware?: string[];
-  requiredEducation?: string;
-  preferredEducation?: string;
-  requiredCertifications?: string[];
-  preferredCertifications?: string[];
-  skills?: string[];
-  location?: string;
-  workMode?: string;
-  experienceLevel?: ExperienceLevel;
-  salaryMin?: number;
-  salaryMax?: number;
-  currency?: string;
-  responsibilities?: string;
-  requirements?: string;
-  benefits?: string;
-  applicationDeadline?: string | Date | null;
-  visibility?: OpportunityVisibility;
-  status?: OpportunityStatus;
-  expiresAt?: string | Date | null;
-}
-
-export interface UpdateOpportunityDto extends Partial<CreateOpportunityDto> {}
-
-export interface QueryOpportunitiesDto {
-  q?: string;
-  type?: OpportunityType;
-  jobType?: string;
-  workMode?: string;
-  discipline?: string;
-  sector?: string;
-  software?: string;
-  skill?: string;
-  location?: string;
-  minExp?: number;
-  maxExp?: number;
-  experienceLevel?: ExperienceLevel;
-  organizationId?: string;
-  page?: number;
-  limit?: number;
-}
+export {
+  CreateOpportunityDto,
+  UpdateOpportunityDto,
+  QueryOpportunitiesDto,
+  ApplyJobDto,
+  UpdateApplicationStatusDto,
+};
 
 @Injectable()
 export class OpportunitiesService {
@@ -404,6 +365,39 @@ export class OpportunitiesService {
       throw new NotFoundException('Opportunity not found');
     }
 
+    const isPubliclyVisible =
+      (opp.status === OpportunityStatus.PUBLISHED || opp.status === undefined) &&
+      opp.visibility !== OpportunityVisibility.PRIVATE;
+
+    if (!isPubliclyVisible) {
+      let isAuthorizedStaff = false;
+      if (currentUserId && Types.ObjectId.isValid(currentUserId)) {
+        if (opp.createdBy && String(opp.createdBy) === String(currentUserId)) {
+          isAuthorizedStaff = true;
+        } else if (opp.organizationId?._id || opp.organizationId) {
+          const orgIdStr = String(
+            opp.organizationId?._id || opp.organizationId,
+          );
+          try {
+            await this.assertOrgRole(currentUserId, orgIdStr, [
+              OrganizationRole.OWNER,
+              OrganizationRole.ADMIN,
+              OrganizationRole.RECRUITER,
+            ]);
+            isAuthorizedStaff = true;
+          } catch {
+            isAuthorizedStaff = false;
+          }
+        }
+      }
+
+      if (!isAuthorizedStaff) {
+        throw new ForbiddenException(
+          'This opportunity is not publicly available',
+        );
+      }
+    }
+
     let isSaved = false;
     let hasApplied = false;
     let userApplication: any = null;
@@ -636,6 +630,9 @@ export class OpportunitiesService {
     id: string,
     dto: UpdateOpportunityDto,
   ) {
+    if (!Types.ObjectId.isValid(id)) {
+      throw new BadRequestException('Invalid opportunity ID');
+    }
     const opp = await this.oppModel.findById(id);
     if (!opp) {
       throw new NotFoundException('Opportunity not found');
@@ -777,6 +774,9 @@ export class OpportunitiesService {
     dtoOrStatus: UpdateOpportunityStatusDto | OpportunityStatus,
     maybeDeadline?: string,
   ) {
+    if (!Types.ObjectId.isValid(id)) {
+      throw new BadRequestException('Invalid opportunity ID');
+    }
     const opp = await this.oppModel.findById(id);
     if (!opp) {
       throw new NotFoundException('Opportunity not found');
@@ -892,6 +892,9 @@ export class OpportunitiesService {
    * Permanently delete an opportunity if no active applications exist
    */
   async deleteOpportunity(userId: string, id: string) {
+    if (!Types.ObjectId.isValid(id)) {
+      throw new BadRequestException('Invalid opportunity ID');
+    }
     const opp = await this.oppModel.findById(id);
     if (!opp) {
       throw new NotFoundException('Opportunity not found');
@@ -955,6 +958,10 @@ export class OpportunitiesService {
   ) {
     if (!this.jobAppModel) {
       throw new BadRequestException('Job application service unavailable');
+    }
+
+    if (!Types.ObjectId.isValid(applicationId)) {
+      throw new BadRequestException('Invalid application ID');
     }
 
     const validStatuses = Object.values(JobApplicationStatus);
@@ -1165,11 +1172,21 @@ export class OpportunitiesService {
   async applyToJob(
     userId: string,
     opportunityId: string,
-    dto: { resumeUrl?: string; coverNote?: string },
+    dto: ApplyJobDto,
   ) {
     if (!this.jobAppModel) {
       return { success: true };
     }
+
+    if (!Types.ObjectId.isValid(opportunityId)) {
+      throw new BadRequestException('Invalid opportunity ID');
+    }
+
+    const cleanResumeUrl = assertOptionalSafeHttpUrl(
+      dto.resumeUrl,
+      'Resume URL',
+      2048,
+    );
 
     const opp = await this.oppModel.findById(opportunityId);
     if (!opp) {
@@ -1197,7 +1214,7 @@ export class OpportunitiesService {
       // Re-apply if previously withdrawn
       existing.status = JobApplicationStatus.SUBMITTED;
       existing.coverNote = dto.coverNote?.trim() || '';
-      existing.resumeUrl = dto.resumeUrl?.trim() || '';
+      existing.resumeUrl = cleanResumeUrl;
       existing.appliedAt = new Date();
       existing.withdrawnAt = null;
       await existing.save();
@@ -1209,7 +1226,7 @@ export class OpportunitiesService {
       businessId: opp.organizationId,
       candidateUserId: userObjId,
       status: JobApplicationStatus.SUBMITTED,
-      resumeUrl: dto.resumeUrl?.trim() || '',
+      resumeUrl: cleanResumeUrl,
       coverNote: dto.coverNote?.trim() || '',
       appliedAt: new Date(),
     });
@@ -1238,6 +1255,10 @@ export class OpportunitiesService {
   async withdrawApplication(userId: string, applicationId: string) {
     if (!this.jobAppModel) {
       return { success: true };
+    }
+
+    if (!Types.ObjectId.isValid(applicationId)) {
+      throw new BadRequestException('Invalid application ID');
     }
 
     const application = await this.jobAppModel.findOne({
@@ -1319,6 +1340,10 @@ export class OpportunitiesService {
       return [];
     }
 
+    if (!Types.ObjectId.isValid(opportunityId)) {
+      throw new BadRequestException('Invalid opportunity ID');
+    }
+
     const opp = await this.oppModel.findById(opportunityId);
     if (!opp) {
       throw new NotFoundException('Job not found');
@@ -1364,13 +1389,16 @@ export class OpportunitiesService {
     orgId: string,
     allowedRoles: OrganizationRole[],
   ) {
+    if (!Types.ObjectId.isValid(userId) || !Types.ObjectId.isValid(orgId)) {
+      throw new BadRequestException('Invalid organization or user ID');
+    }
     const userObjId = new Types.ObjectId(userId);
     const orgObjId = new Types.ObjectId(orgId);
 
     // 1. Platform admin override
     if (this.userModel) {
       const user = await this.userModel.findById(userObjId);
-      if (user && user.role === 'admin') {
+      if (isPlatformAdmin(user)) {
         return;
       }
     }

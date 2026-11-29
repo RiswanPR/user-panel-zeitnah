@@ -7,7 +7,14 @@ import {
   Optional,
 } from '@nestjs/common';
 import { escapeRegex } from '../../common/utils/regex.util';
-import { normalizeCanonicalPrimaryRole } from '../../common/utils/role-normalization.util';
+import {
+  isPlatformAdmin,
+  normalizeCanonicalPrimaryRole,
+} from '../../common/utils/role-normalization.util';
+import {
+  assertOptionalSafeHttpUrl,
+  assertSafeMediaOrHttpUrl,
+} from '../../common/utils/url-validation.util';
 import {
   IMAGE_MIME_TYPES,
   validateUploadedFile,
@@ -43,49 +50,19 @@ import {
   OpportunityStatus,
 } from '../opportunities/schemas/opportunity.schema';
 import { NotificationsService } from '../notifications/notifications.service';
+import {
+  CreateOrganizationDto,
+  UpdateOrganizationDto,
+  QueryOrganizationsDto,
+  AdminBusinessQueryDto,
+} from './dto/organization.dto';
 
-export interface CreateOrganizationDto {
-  name: string;
-  type?: OrganizationType;
-  description?: string;
-  logo?: string;
-  website?: string;
-  industry?: string;
-  infrastructureSpecializations?: string[];
-  businessEmail?: string;
-  businessPhone?: string;
-  country?: string;
-  state?: string;
-  city?: string;
-  officeLocation?: string;
-  location?: string;
-  companySize?: string;
-  foundedYear?: number;
-  linkedin?: string;
-  socialLinks?: Record<string, string>;
-  status?: BusinessStatus;
-}
-
-export interface UpdateOrganizationDto extends Partial<CreateOrganizationDto> {
-  visibility?: OrganizationVisibility;
-}
-
-export interface QueryOrganizationsDto {
-  q?: string;
-  type?: OrganizationType;
-  industry?: string;
-  specialization?: string;
-  location?: string;
-  page?: number;
-  limit?: number;
-}
-
-export interface AdminBusinessQueryDto {
-  status?: string;
-  q?: string;
-  page?: number;
-  limit?: number;
-}
+export {
+  CreateOrganizationDto,
+  UpdateOrganizationDto,
+  QueryOrganizationsDto,
+  AdminBusinessQueryDto,
+};
 
 @Injectable()
 export class OrganizationsService {
@@ -162,13 +139,33 @@ export class OrganizationsService {
         ? OrganizationVerificationStatus.UNVERIFIED
         : OrganizationVerificationStatus.PENDING;
 
+    const cleanWebsite = assertOptionalSafeHttpUrl(dto.website, 'Website URL', 500);
+    const cleanLinkedin = assertOptionalSafeHttpUrl(
+      dto.linkedin,
+      'LinkedIn URL',
+      500,
+    );
+    const cleanLogo = assertSafeMediaOrHttpUrl(dto.logo, 'Logo URL', 2048);
+    const cleanSocialLinks: Record<string, string> = {};
+    if (dto.socialLinks && typeof dto.socialLinks === 'object') {
+      for (const [key, val] of Object.entries(dto.socialLinks)) {
+        if (typeof val === 'string' && val.trim()) {
+          cleanSocialLinks[key] = assertOptionalSafeHttpUrl(
+            val,
+            `Social link '${key}'`,
+            500,
+          );
+        }
+      }
+    }
+
     const org = await this.orgModel.create({
       name: cleanName,
       slug,
       type: dto.type || OrganizationType.COMPANY,
       description: dto.description?.trim() || '',
-      logo: dto.logo || '',
-      website: dto.website?.trim() || '',
+      logo: cleanLogo,
+      website: cleanWebsite,
       industry: dto.industry?.trim() || 'Construction & Infrastructure',
       infrastructureSpecializations: dto.infrastructureSpecializations || [],
       businessEmail: dto.businessEmail?.trim() || '',
@@ -183,8 +180,8 @@ export class OrganizationsService {
         '',
       companySize: dto.companySize?.trim() || '',
       foundedYear: dto.foundedYear ? Number(dto.foundedYear) : null,
-      linkedin: dto.linkedin?.trim() || '',
-      socialLinks: dto.socialLinks || {},
+      linkedin: cleanLinkedin,
+      socialLinks: cleanSocialLinks,
       status: requestedStatus,
       verificationStatus: initialVerification,
       visibility: OrganizationVisibility.PUBLIC,
@@ -690,11 +687,12 @@ export class OrganizationsService {
     if (dto.type !== undefined) org.type = dto.type;
     if (dto.description !== undefined) org.description = dto.description.trim();
     if (dto.logo !== undefined) {
+      const nextLogo = assertSafeMediaOrHttpUrl(dto.logo, 'Logo URL', 2048);
       const oldLogo = org.logo;
-      org.logo = dto.logo;
+      org.logo = nextLogo;
       if (
         oldLogo &&
-        oldLogo !== dto.logo &&
+        oldLogo !== nextLogo &&
         this.uploadService &&
         typeof oldLogo === 'string' &&
         oldLogo.includes('organizations/logos/')
@@ -714,7 +712,9 @@ export class OrganizationsService {
         }
       }
     }
-    if (dto.website !== undefined) org.website = dto.website.trim();
+    if (dto.website !== undefined) {
+      org.website = assertOptionalSafeHttpUrl(dto.website, 'Website URL', 500);
+    }
     if (dto.industry !== undefined) org.industry = dto.industry.trim();
     if (dto.infrastructureSpecializations !== undefined)
       org.infrastructureSpecializations = dto.infrastructureSpecializations;
@@ -731,8 +731,28 @@ export class OrganizationsService {
     if (dto.companySize !== undefined) org.companySize = dto.companySize.trim();
     if (dto.foundedYear !== undefined)
       org.foundedYear = dto.foundedYear ? Number(dto.foundedYear) : null;
-    if (dto.linkedin !== undefined) org.linkedin = dto.linkedin.trim();
-    if (dto.socialLinks !== undefined) org.socialLinks = dto.socialLinks;
+    if (dto.linkedin !== undefined) {
+      org.linkedin = assertOptionalSafeHttpUrl(
+        dto.linkedin,
+        'LinkedIn URL',
+        500,
+      );
+    }
+    if (dto.socialLinks !== undefined) {
+      const cleanSocialLinks: Record<string, string> = {};
+      if (dto.socialLinks && typeof dto.socialLinks === 'object') {
+        for (const [key, val] of Object.entries(dto.socialLinks)) {
+          if (typeof val === 'string' && val.trim()) {
+            cleanSocialLinks[key] = assertOptionalSafeHttpUrl(
+              val,
+              `Social link '${key}'`,
+              500,
+            );
+          }
+        }
+      }
+      org.socialLinks = cleanSocialLinks;
+    }
     if (dto.visibility !== undefined) org.visibility = dto.visibility;
 
     await org.save();
