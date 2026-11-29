@@ -14,6 +14,7 @@ import type { Request } from 'express';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { TroubleshootService } from './troubleshoot.service';
 import { SubmitReportDto } from './dto/submit-report.dto';
+import { isPlatformAdmin } from '../../common/utils/role-normalization.util';
 import type { AuthenticatedUser } from '../auth/auth.service';
 
 type AuthenticatedRequest = Request & {
@@ -52,9 +53,7 @@ export class TroubleshootController {
     @Query('page') page?: string,
     @Query('limit') limit?: string,
   ) {
-    const isAdmin =
-      req.user?.role === 'admin' || req.user?.primaryRole === 'ADMIN';
-    if (!isAdmin) {
+    if (!isPlatformAdmin(req.user)) {
       throw new ForbiddenException('Admin access required');
     }
     return this.troubleshootService.findReports({

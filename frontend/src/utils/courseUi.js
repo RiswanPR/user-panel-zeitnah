@@ -102,6 +102,49 @@ export function toSafeExternalUrl(rawUrl) {
 }
 
 /**
+ * Validates CTA navigation URLs for banners/cards, permitting only single-slash internal
+ * app paths (/...) for React Router <Link> or strictly validated http(s) URLs for <a href>.
+ */
+export function resolveSafeCtaLink(rawUrl) {
+  if (!rawUrl) {
+    return { href: null, isExternal: false };
+  }
+
+  if (typeof rawUrl === "object" && rawUrl !== null) {
+    rawUrl = rawUrl.url || rawUrl.href || "";
+  }
+
+  if (typeof rawUrl !== "string") {
+    return { href: null, isExternal: false };
+  }
+
+  const trimmed = rawUrl.trim();
+  if (!trimmed || hasControlChars(trimmed) || trimmed.includes("\\")) {
+    return { href: null, isExternal: false };
+  }
+
+  // Internal app route: must begin with a single "/" and never "//" or scheme:
+  if (/^\/(?!\/)/.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed, "https://zeitnah.local");
+      if (parsed.origin !== "https://zeitnah.local") {
+        return { href: null, isExternal: false };
+      }
+      return { href: `${parsed.pathname}${parsed.search}${parsed.hash}`, isExternal: false };
+    } catch {
+      return { href: null, isExternal: false };
+    }
+  }
+
+  const safeExternal = toSafeExternalUrl(trimmed);
+  if (safeExternal) {
+    return { href: safeExternal, isExternal: true };
+  }
+
+  return { href: null, isExternal: false };
+}
+
+/**
  * Extracts structured HTTP / friendly error details for course & learning views
  * so 401, 403 holds, 404, 429 rate limits, and network errors surface actionable recovery UI.
  */

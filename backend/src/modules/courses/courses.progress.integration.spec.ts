@@ -74,7 +74,7 @@ async function waitForMongodReady(
         directConnection: true,
         family: 4,
         runtimeAdapters: { os },
-      } as any)
+      })
       .asPromise();
   } catch (err: any) {
     const servers = err?.reason?.servers

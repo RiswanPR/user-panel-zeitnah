@@ -248,7 +248,8 @@ export function validateUploadedFile(
   const headText = file.buffer
     .subarray(0, 512)
     .toString('utf8')
-    .replace(/\u0000/g, '');
+    .split('\0')
+    .join('');
   if (ACTIVE_MARKUP_RE.test(headText)) {
     throw new BadRequestException(
       `${label} contains disallowed active HTML/SVG/script content.`,

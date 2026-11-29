@@ -116,10 +116,11 @@ export class MatchingService {
     modelVersion: string;
   }> {
     const startTime = Date.now();
+    const jobObjId = this.toObjectId(jobId, 'jobId');
     this.logger.log(`[matchingStarted] jobId=${jobId}`);
 
     // Validate job exists and is published
-    const job = (await this.oppModel.findById(jobId).lean()) as any;
+    const job = (await this.oppModel.findById(jobObjId).lean()) as any;
     if (!job) {
       throw new NotFoundException('Job not found');
     }
@@ -248,7 +249,8 @@ export class MatchingService {
       saved?: string | boolean;
     } = {},
   ) {
-    const job = await this.oppModel.findById(jobId);
+    const jobObjId = this.toObjectId(jobId, 'jobId');
+    const job = await this.oppModel.findById(jobObjId);
     if (!job) throw new NotFoundException('Job not found');
 
     await this.assertOrgRole(userId, String(job.organizationId), [
@@ -389,7 +391,8 @@ export class MatchingService {
    * Get match summary for the recruiter dashboard
    */
   async getJobMatchSummary(userId: string, jobId: string) {
-    const job = await this.oppModel.findById(jobId);
+    const jobObjId = this.toObjectId(jobId, 'jobId');
+    const job = await this.oppModel.findById(jobObjId);
     if (!job) throw new NotFoundException('Job not found');
 
     await this.assertOrgRole(userId, String(job.organizationId), [
@@ -438,7 +441,10 @@ export class MatchingService {
     jobId: string,
     candidateUserId: string,
   ): Promise<{ isSaved: boolean }> {
-    const job = await this.oppModel.findById(jobId);
+    const jobObjId = this.toObjectId(jobId, 'jobId');
+    const candidateObjId = this.toObjectId(candidateUserId, 'candidateUserId');
+    const userObjId = this.toObjectId(userId, 'userId');
+    const job = await this.oppModel.findById(jobObjId);
     if (!job) throw new NotFoundException('Job not found');
 
     await this.assertOrgRole(userId, String(job.organizationId), [
@@ -448,8 +454,8 @@ export class MatchingService {
     ]);
 
     const match = await this.matchModel.findOne({
-      jobId: new Types.ObjectId(jobId),
-      candidateUserId: new Types.ObjectId(candidateUserId),
+      jobId: jobObjId,
+      candidateUserId: candidateObjId,
     });
 
     if (!match) {
@@ -463,7 +469,7 @@ export class MatchingService {
 
     if (this.auditLogsService) {
       await this.auditLogsService.record({
-        actor: new Types.ObjectId(userId),
+        actor: userObjId,
         action: match.isSaved ? 'CANDIDATE_SAVED' : 'CANDIDATE_UNSAVED',
         entityType: 'JobTalentMatch',
         entityId: String(match._id),
@@ -483,7 +489,10 @@ export class MatchingService {
     jobId: string,
     candidateUserId: string,
   ): Promise<{ success: boolean; message: string }> {
-    const job = await this.oppModel.findById(jobId);
+    const jobObjId = this.toObjectId(jobId, 'jobId');
+    const candidateObjId = this.toObjectId(candidateUserId, 'candidateUserId');
+    const userObjId = this.toObjectId(userId, 'userId');
+    const job = await this.oppModel.findById(jobObjId);
     if (!job) throw new NotFoundException('Job not found');
 
     await this.assertOrgRole(userId, String(job.organizationId), [
@@ -493,8 +502,8 @@ export class MatchingService {
     ]);
 
     const match = await this.matchModel.findOne({
-      jobId: new Types.ObjectId(jobId),
-      candidateUserId: new Types.ObjectId(candidateUserId),
+      jobId: jobObjId,
+      candidateUserId: candidateObjId,
     });
 
     if (!match) {
@@ -508,7 +517,7 @@ export class MatchingService {
 
     if (this.auditLogsService) {
       await this.auditLogsService.record({
-        actor: new Types.ObjectId(userId),
+        actor: userObjId,
         action: 'CANDIDATE_DISMISSED',
         entityType: 'JobTalentMatch',
         entityId: String(match._id),
@@ -533,7 +542,10 @@ export class MatchingService {
     candidateUserId: string,
     message: string,
   ) {
-    const job = await this.oppModel.findById(jobId);
+    const jobObjId = this.toObjectId(jobId, 'jobId');
+    const candidateObjId = this.toObjectId(candidateUserId, 'candidateUserId');
+    const senderObjId = this.toObjectId(senderUserId, 'senderUserId');
+    const job = await this.oppModel.findById(jobObjId);
     if (!job) throw new NotFoundException('Job not found');
     if (job.status !== OpportunityStatus.PUBLISHED) {
       throw new BadRequestException('Can only send invites for published jobs');
@@ -547,14 +559,14 @@ export class MatchingService {
 
     // Verify candidate exists
     const candidate = await this.userModel
-      .findById(candidateUserId)
+      .findById(candidateObjId)
       .select('name');
     if (!candidate) throw new NotFoundException('Candidate not found');
 
     // Check for existing invite
     const existing = await this.inviteModel.findOne({
       jobId: job._id,
-      candidateUserId: new Types.ObjectId(candidateUserId),
+      candidateUserId: candidateObjId,
     });
     if (existing) {
       throw new ConflictException(
@@ -565,8 +577,8 @@ export class MatchingService {
     const invite = await this.inviteModel.create({
       jobId: job._id,
       businessId: job.organizationId,
-      candidateUserId: new Types.ObjectId(candidateUserId),
-      senderUserId: new Types.ObjectId(senderUserId),
+      candidateUserId: candidateObjId,
+      senderUserId: senderObjId,
       message: (message || '').trim(),
       status: InviteStatus.SENT,
     });
@@ -592,7 +604,7 @@ export class MatchingService {
 
     if (this.auditLogsService) {
       await this.auditLogsService.record({
-        actor: new Types.ObjectId(senderUserId),
+        actor: senderObjId,
         action: 'OPPORTUNITY_INVITE_SENT',
         entityType: 'JobOpportunityInvite',
         entityId: String(invite._id),
@@ -617,8 +629,8 @@ export class MatchingService {
     response: 'interested' | 'declined',
   ) {
     const invite = await this.inviteModel.findOne({
-      _id: new Types.ObjectId(inviteId),
-      candidateUserId: new Types.ObjectId(candidateUserId),
+      _id: this.toObjectId(inviteId, 'inviteId'),
+      candidateUserId: this.toObjectId(candidateUserId, 'candidateUserId'),
     });
 
     if (!invite) throw new NotFoundException('Opportunity invite not found');
@@ -674,8 +686,8 @@ export class MatchingService {
    */
   async markInviteViewed(candidateUserId: string, inviteId: string) {
     const invite = await this.inviteModel.findOne({
-      _id: new Types.ObjectId(inviteId),
-      candidateUserId: new Types.ObjectId(candidateUserId),
+      _id: this.toObjectId(inviteId, 'inviteId'),
+      candidateUserId: this.toObjectId(candidateUserId, 'candidateUserId'),
     });
     if (!invite) throw new NotFoundException('Invite not found');
 
@@ -693,7 +705,9 @@ export class MatchingService {
    */
   async getMyInvites(candidateUserId: string) {
     const invites = await this.inviteModel
-      .find({ candidateUserId: new Types.ObjectId(candidateUserId) })
+      .find({
+        candidateUserId: this.toObjectId(candidateUserId, 'candidateUserId'),
+      })
       .sort({ createdAt: -1 })
       .populate(
         'jobId',
@@ -1605,11 +1619,13 @@ export class MatchingService {
    * Hide a recommended job
    */
   async hideRecommendedJob(userId: string, jobId: string) {
+    const userObjId = this.toObjectId(userId, 'userId');
+    const jobObjId = this.toObjectId(jobId, 'jobId');
     if (this.userJobRecModel) {
       await this.userJobRecModel.findOneAndUpdate(
         {
-          userId: new Types.ObjectId(userId),
-          jobId: new Types.ObjectId(jobId),
+          userId: userObjId,
+          jobId: jobObjId,
         },
         { $set: { isHidden: true } },
         { upsert: true, returnDocument: 'after' },
@@ -1618,7 +1634,7 @@ export class MatchingService {
 
     if (this.auditLogsService) {
       await this.auditLogsService.record({
-        actor: new Types.ObjectId(userId),
+        actor: userObjId,
         action: 'RECOMMENDED_JOB_HIDDEN',
         entityType: 'Opportunity',
         entityId: jobId,
@@ -1634,11 +1650,13 @@ export class MatchingService {
    * Dismiss a recommended job
    */
   async dismissRecommendedJob(userId: string, jobId: string) {
+    const userObjId = this.toObjectId(userId, 'userId');
+    const jobObjId = this.toObjectId(jobId, 'jobId');
     if (this.userJobRecModel) {
       await this.userJobRecModel.findOneAndUpdate(
         {
-          userId: new Types.ObjectId(userId),
-          jobId: new Types.ObjectId(jobId),
+          userId: userObjId,
+          jobId: jobObjId,
         },
         { $set: { isDismissed: true } },
         { upsert: true, returnDocument: 'after' },
@@ -1647,7 +1665,7 @@ export class MatchingService {
 
     if (this.auditLogsService) {
       await this.auditLogsService.record({
-        actor: new Types.ObjectId(userId),
+        actor: userObjId,
         action: 'RECOMMENDED_JOB_DISMISSED',
         entityType: 'Opportunity',
         entityId: jobId,
@@ -1668,6 +1686,8 @@ export class MatchingService {
     jobId: string,
     feedback: 'INTERESTED' | 'NOT_INTERESTED',
   ) {
+    const userObjId = this.toObjectId(userId, 'userId');
+    const jobObjId = this.toObjectId(jobId, 'jobId');
     const validFeedback =
       feedback === 'INTERESTED'
         ? RecommendationFeedback.INTERESTED
@@ -1676,8 +1696,8 @@ export class MatchingService {
     if (this.userJobRecModel) {
       await this.userJobRecModel.findOneAndUpdate(
         {
-          userId: new Types.ObjectId(userId),
-          jobId: new Types.ObjectId(jobId),
+          userId: userObjId,
+          jobId: jobObjId,
         },
         { $set: { feedback: validFeedback } },
         { upsert: true, returnDocument: 'after' },
@@ -1686,7 +1706,7 @@ export class MatchingService {
 
     if (this.auditLogsService) {
       await this.auditLogsService.record({
-        actor: new Types.ObjectId(userId),
+        actor: userObjId,
         action: 'RECOMMENDED_JOB_FEEDBACK',
         entityType: 'Opportunity',
         entityId: jobId,
@@ -1766,14 +1786,22 @@ export class MatchingService {
     };
   }
 
+  private toObjectId(id: unknown, label = 'identifier'): Types.ObjectId {
+    if (id instanceof Types.ObjectId) return id;
+    if (typeof id === 'string' && Types.ObjectId.isValid(id)) {
+      return new Types.ObjectId(id);
+    }
+    throw new BadRequestException(`Invalid ${label} format`);
+  }
+
   private async assertOrgRole(
     userId: string,
     orgId: string,
     allowedRoles: OrganizationRole[],
   ) {
     const membership = await this.membershipModel.findOne({
-      organizationId: new Types.ObjectId(orgId),
-      userId: new Types.ObjectId(userId),
+      organizationId: this.toObjectId(orgId, 'organizationId'),
+      userId: this.toObjectId(userId, 'userId'),
       status: MembershipStatus.ACTIVE,
     });
 

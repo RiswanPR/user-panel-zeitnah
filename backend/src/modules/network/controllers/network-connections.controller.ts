@@ -14,7 +14,11 @@ import {
 import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../../../common/guards/jwt-auth.guard';
 import { NetworkConnectionsService } from '../services/network-connections.service';
-import { QueryPeopleDto } from '../dto/network.dto';
+import {
+  QueryPeopleDto,
+  SendConnectionBodyDto,
+} from '../dto/network.dto';
+import { GetConnectionsQueryDto } from '../dto/connection-actions.dto';
 
 @ApiTags('Network Connections')
 @ApiBearerAuth()
@@ -35,7 +39,7 @@ export class NetworkConnectionsController {
 
   @Get('connections')
   @ApiOperation({ summary: 'Get user connections' })
-  async getConnections(@Req() req, @Query() query: any) {
+  async getConnections(@Req() req, @Query() query: GetConnectionsQueryDto) {
     return this.connService.getConnections(this.getUserId(req), query);
   }
 
@@ -58,7 +62,7 @@ export class NetworkConnectionsController {
   @ApiOperation({ summary: 'Send connection request via body' })
   async sendConnection(
     @Req() req,
-    @Body() body: { recipientId?: string; targetUserId?: string },
+    @Body() body: SendConnectionBodyDto,
   ) {
     const recipientId = body?.recipientId || body?.targetUserId;
     if (!recipientId) {

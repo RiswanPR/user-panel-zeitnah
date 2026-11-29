@@ -1,8 +1,18 @@
-import { IsString, IsOptional } from 'class-validator';
+import { IsString, IsOptional, IsMongoId } from 'class-validator';
 
 export class SendConnectionRequestDto {
   @IsString()
   recipientId: string;
+}
+
+export class SendConnectionBodyDto {
+  @IsOptional()
+  @IsMongoId()
+  recipientId?: string;
+
+  @IsOptional()
+  @IsMongoId()
+  targetUserId?: string;
 }
 
 export class QueryPeopleDto {

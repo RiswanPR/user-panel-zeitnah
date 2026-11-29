@@ -88,10 +88,10 @@ export class NotificationsGateway
       }
       const userId = authResult.userId;
 
-      if (!this.userSockets.has(userId as string)) {
-        this.userSockets.set(userId as string, new Set());
+      if (!this.userSockets.has(userId)) {
+        this.userSockets.set(userId, new Set());
       }
-      this.userSockets.get(userId as string)?.add(client.id);
+      this.userSockets.get(userId)?.add(client.id);
 
       // Join personal room for targeted notification broadcasts
       await client.join(`user_${userId}`);

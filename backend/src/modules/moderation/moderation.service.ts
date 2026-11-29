@@ -13,13 +13,9 @@ import {
   ReportTargetType,
   ReportStatus,
 } from './schemas/report.schema';
+import { CreateReportDto } from './dto/moderation.dto';
 
-export interface CreateReportDto {
-  targetType: ReportTargetType;
-  targetId: string;
-  reason: string;
-  details?: string;
-}
+export { CreateReportDto };
 
 @Injectable()
 export class ModerationService {

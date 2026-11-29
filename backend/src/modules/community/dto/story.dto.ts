@@ -71,3 +71,11 @@ export class StoryReplyDto {
   @MaxLength(1000)
   content: string;
 }
+
+export class ReactToStoryDto {
+  @ApiProperty()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(32)
+  type!: string;
+}

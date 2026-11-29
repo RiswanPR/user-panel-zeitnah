@@ -1,11 +1,15 @@
 import {
   IsBoolean,
   IsEnum,
+  IsInt,
   IsObject,
   IsOptional,
   IsString,
+  Max,
   MaxLength,
+  Min,
 } from 'class-validator';
+import { Type } from 'class-transformer';
 
 export class CreateErrorReportDto {
   @IsOptional()
@@ -106,4 +110,23 @@ export class UpdateErrorReportDto {
   @IsString()
   @MaxLength(5000)
   adminNotes?: string;
+}
+
+export class QueryErrorReportsDto {
+  @IsOptional()
+  @IsEnum(ErrorReportStatus)
+  status?: ErrorReportStatus;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  page?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  limit?: number;
 }

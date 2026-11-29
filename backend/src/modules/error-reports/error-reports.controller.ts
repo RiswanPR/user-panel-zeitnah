@@ -14,10 +14,12 @@ import { Throttle } from '@nestjs/throttler';
 import { ErrorReportsService } from './error-reports.service';
 import {
   CreateErrorReportDto,
+  QueryErrorReportsDto,
   UpdateErrorReportDto,
 } from './dto/error-report.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { OptionalJwtAuthGuard } from '../../common/guards/optional-jwt-auth.guard';
+import { isPlatformAdmin } from '../../common/utils/role-normalization.util';
 import type { Request } from 'express';
 import type { AuthenticatedUser } from '../auth/auth.service';
 
@@ -42,10 +44,11 @@ export class ErrorReportsController {
 
   @Get()
   @UseGuards(JwtAuthGuard)
-  findAll(@Req() req: AuthenticatedRequest, @Query() query: any) {
-    const isAdmin =
-      req.user?.role === 'admin' || req.user?.primaryRole === 'ADMIN';
-    if (!isAdmin) {
+  findAll(
+    @Req() req: AuthenticatedRequest,
+    @Query() query: QueryErrorReportsDto,
+  ) {
+    if (!isPlatformAdmin(req.user)) {
       throw new ForbiddenException('Admin access required');
     }
     return this.errorReportsService.findAll(query);
@@ -58,9 +61,7 @@ export class ErrorReportsController {
     @Param('id') id: string,
     @Body() updateData: UpdateErrorReportDto,
   ) {
-    const isAdmin =
-      req.user?.role === 'admin' || req.user?.primaryRole === 'ADMIN';
-    if (!isAdmin) {
+    if (!isPlatformAdmin(req.user)) {
       throw new ForbiddenException('Admin access required');
     }
     return this.errorReportsService.update(id, updateData);

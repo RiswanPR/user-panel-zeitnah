@@ -606,7 +606,7 @@ describe('Security Hardening Regression Suite (P0-P2)', () => {
 
       await messagingService.getMessages(userId, convId.toHexString(), {
         q: '(.*)+[evil]',
-      } as any);
+      });
       expect(capturedMessageFilter.body.source).toBe('\\(\\.\\*\\)\\+\\[evil\\]');
     });
 

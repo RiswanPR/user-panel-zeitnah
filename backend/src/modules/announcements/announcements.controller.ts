@@ -1,6 +1,10 @@
 import { Controller, Get, Post, Param, Req, UseGuards } from '@nestjs/common';
 import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import {
+  isPlatformAdmin,
+  normalizeCanonicalPrimaryRole,
+} from '../../common/utils/role-normalization.util';
 import { AnnouncementsService } from './announcements.service';
 
 @ApiTags('Platform Announcements')
@@ -15,7 +19,15 @@ export class AnnouncementsController {
   }
 
   private getUserRole(req: any): string {
-    return req.user?.role || 'student';
+    if (isPlatformAdmin(req.user)) {
+      return 'admin';
+    }
+    return (
+      normalizeCanonicalPrimaryRole(req.user?.primaryRole) ||
+      normalizeCanonicalPrimaryRole(req.user?.role) ||
+      req.user?.role ||
+      'student'
+    );
   }
 
   @Get('platform')

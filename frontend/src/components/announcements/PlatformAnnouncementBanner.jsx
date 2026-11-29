@@ -2,6 +2,7 @@ import { useState, useCallback } from 'react';
 import { AlertTriangle, Info, X, ExternalLink, ArrowRight, Check } from 'lucide-react';
 import { usePlatformAnnouncements } from '../../hooks/usePlatformAnnouncements';
 import { Link } from 'react-router-dom';
+import { resolveSafeCtaLink } from '../../utils/courseUi';
 
 export default function PlatformAnnouncementBanner() {
   const [actionPendingId, setActionPendingId] = useState(null);
@@ -42,18 +43,20 @@ export default function PlatformAnnouncementBanner() {
     .replace(/<[^>]*>?/gm, '')
     .trim();
 
-  // CTA resolution
-  const ctaUrl =
+  // CTA resolution (strictly allowlists http(s) URLs and single-slash internal routes)
+  const rawCtaUrl =
     topAnnouncement.cta?.url ||
     topAnnouncement.actionUrl ||
-    (topAnnouncement.target?.courseId ? `/courses/${topAnnouncement.target.courseId}` : null);
+    (topAnnouncement.target?.courseId
+      ? `/courses/${encodeURIComponent(String(topAnnouncement.target.courseId))}`
+      : null);
 
   const ctaLabel =
     topAnnouncement.cta?.label ||
     topAnnouncement.actionLabel ||
     (topAnnouncement.target?.courseId ? 'View Course' : 'Details');
 
-  const isExternalUrl = ctaUrl && (ctaUrl.startsWith('http://') || ctaUrl.startsWith('https://'));
+  const { href: ctaUrl, isExternal: isExternalUrl } = resolveSafeCtaLink(rawCtaUrl);
 
   const bannerTheme = isCritical
     ? 'bg-gradient-to-r from-red-950/95 via-red-900/85 to-red-950/95 border-b border-red-500/40 text-red-100 shadow-lg shadow-red-950/50'

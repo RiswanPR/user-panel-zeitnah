@@ -52,6 +52,7 @@ export default function ErrorFeedbackModal({ errorData, onClose, onRetry }) {
 
       const res = await fetch(`${baseURL}/error-reports`, {
         method: "POST",
+        credentials: "include",
         headers: {
           "Content-Type": "application/json",
           ...(token ? { "Authorization": `Bearer ${token}` } : {}),

@@ -3,9 +3,10 @@ import {
   NotFoundException,
   ForbiddenException,
   Logger,
+  Optional,
 } from '@nestjs/common';
-import { InjectModel } from '@nestjs/mongoose';
-import { Model, Types } from 'mongoose';
+import { InjectModel, InjectConnection } from '@nestjs/mongoose';
+import { Model, Types, Connection } from 'mongoose';
 import { User, UserDocument } from '../auth/schemas/user.schema';
 import { Course, CourseDocument } from '../courses/schemas/course.schema';
 import { SignedUrlService } from '../../common/aws/signed-url.service';
@@ -61,7 +62,10 @@ export class LeaderboardService {
     @InjectModel(Course.name)
     private readonly courseModel: Model<CourseDocument>,
     private readonly signedUrlService: SignedUrlService,
-  ) {}
+    @Optional()
+    @InjectConnection()
+    private readonly connection?: Connection,
+  ) { }
 
   /**
    * Base filter ensuring only eligible active students are included in leaderboards.
@@ -248,16 +252,16 @@ export class LeaderboardService {
     const [rawLearners, totalLearners, rawPodium] = await Promise.all([
       effectiveLimit > 0
         ? this.userModel.aggregate(
-            [
-              { $match: matchFilter },
-              baseNormalization,
-              sortStage,
-              { $skip: skip },
-              { $limit: effectiveLimit },
-              projectStage,
-            ],
-            { allowDiskUse: true },
-          )
+          [
+            { $match: matchFilter },
+            baseNormalization,
+            sortStage,
+            { $skip: skip },
+            { $limit: effectiveLimit },
+            projectStage,
+          ],
+          { allowDiskUse: true },
+        )
         : Promise.resolve([]),
       this.userModel.countDocuments(matchFilter),
       this.userModel.aggregate(
@@ -442,17 +446,180 @@ export class LeaderboardService {
 
   private static readonly BLOCKED_ENROLLMENT_STATUSES = new Set([
     'fee_blocked',
+    'fee_hold',
     'denied_pending_fee',
     'denied_fee',
     'denied_overdue',
+    'denied_manual',
+    'denied',
     'blocked',
     'revoked',
     'expired',
     'denied_expired',
     'overdue',
     'hold',
+    'unpaid_blocked',
     'suspended',
+    'suspended_fee',
+    'cancelled',
+    'inactive',
   ]);
+
+  private parseValidAccessDate(value: unknown): Date | null {
+    if (value === null || value === undefined || value === '') return null;
+    if (value instanceof Date) {
+      return Number.isNaN(value.getTime()) ? null : value;
+    }
+    if (typeof value === 'number') {
+      const parsed = new Date(value);
+      return Number.isNaN(parsed.getTime()) ? null : parsed;
+    }
+    if (typeof value === 'string') {
+      const trimmed = value.trim();
+      if (!trimmed) return null;
+      const parsed = /^\d+$/.test(trimmed)
+        ? new Date(Number(trimmed))
+        : new Date(trimmed);
+      return Number.isNaN(parsed.getTime()) ? null : parsed;
+    }
+    return null;
+  }
+
+  private stringifyId(id: unknown): string {
+    if (typeof id === 'string') return id;
+    if (typeof id === 'number' || typeof id === 'bigint') return String(id);
+    if (
+      id &&
+      typeof id === 'object' &&
+      typeof (id as { toString?: unknown }).toString === 'function'
+    ) {
+      const str = (id as { toString(): string }).toString();
+      return str === '[object Object]' ? '' : str;
+    }
+    return '';
+  }
+
+  private async getStudentFeeLedgerMap(
+    userId: unknown,
+  ): Promise<Map<string, any>> {
+    const ledgerMap = new Map<string, any>();
+    try {
+      const db = this.connection?.db;
+      const userIdStr = this.stringifyId(userId);
+      if (!db || !userIdStr) {
+        return ledgerMap;
+      }
+      const filters: any[] = [{ studentId: userId }, { userId }];
+      if (Types.ObjectId.isValid(userIdStr)) {
+        const userObjectId = new Types.ObjectId(userIdStr);
+        filters.push(
+          { studentId: userIdStr },
+          { userId: userIdStr },
+          { studentId: userObjectId },
+          { userId: userObjectId },
+        );
+      }
+      const docs = await db
+        .collection('student_fee_ledgers')
+        .find({ $or: filters })
+        .toArray();
+      docs.sort((a: any, b: any) => {
+        const timeA =
+          new Date(a?.updatedAt || a?.createdAt || 0).getTime() || 0;
+        const timeB =
+          new Date(b?.updatedAt || b?.createdAt || 0).getTime() || 0;
+        return timeB - timeA;
+      });
+      for (const doc of docs) {
+        const ownerId = this.stringifyId(doc?.studentId ?? doc?.userId);
+        if (ownerId && ownerId !== userIdStr) continue;
+        const key = doc?.courseId ? this.stringifyId(doc.courseId) || '__global__' : '__global__';
+        if (!ledgerMap.has(key)) {
+          ledgerMap.set(key, doc);
+        }
+      }
+    } catch {
+      // Collection optional or unavailable in isolated unit tests
+    }
+    return ledgerMap;
+  }
+
+  private async getCourseLedgerEntriesForUsers(
+    userIds: unknown[],
+    courseIdStr: string,
+  ): Promise<Map<string, any>> {
+    const resolvedByUser = new Map<string, any>();
+    try {
+      const db = this.connection?.db;
+      if (!db || !Array.isArray(userIds) || userIds.length === 0) {
+        return resolvedByUser;
+      }
+
+      const idCandidates: any[] = [];
+      for (const id of userIds) {
+        const str = this.stringifyId(id);
+        if (!str) continue;
+        idCandidates.push(str);
+        if (Types.ObjectId.isValid(str)) {
+          idCandidates.push(new Types.ObjectId(str));
+        }
+      }
+      if (idCandidates.length === 0) {
+        return resolvedByUser;
+      }
+
+      const docs = await db
+        .collection('student_fee_ledgers')
+        .find({
+          $or: [
+            { studentId: { $in: idCandidates } },
+            { userId: { $in: idCandidates } },
+          ],
+        })
+        .toArray();
+
+      docs.sort((a: any, b: any) => {
+        const timeA =
+          new Date(a?.updatedAt || a?.createdAt || 0).getTime() || 0;
+        const timeB =
+          new Date(b?.updatedAt || b?.createdAt || 0).getTime() || 0;
+        return timeB - timeA;
+      });
+
+      const perUserMaps = new Map<string, Map<string, any>>();
+      for (const doc of docs) {
+        const ownerStr = this.stringifyId(doc?.studentId ?? doc?.userId);
+        if (!ownerStr) continue;
+        let entryMap = perUserMaps.get(ownerStr);
+        if (!entryMap) {
+          entryMap = new Map<string, any>();
+          perUserMaps.set(ownerStr, entryMap);
+        }
+        const key = doc?.courseId ? this.stringifyId(doc.courseId) || '__global__' : '__global__';
+        if (!entryMap.has(key)) {
+          entryMap.set(key, doc);
+        }
+      }
+
+      for (const [ownerStr, entryMap] of perUserMaps.entries()) {
+        const matched =
+          entryMap.get(courseIdStr) || entryMap.get('__global__');
+        if (matched) {
+          resolvedByUser.set(ownerStr, matched);
+        }
+      }
+    } catch {
+      // Collection optional or unavailable in isolated unit tests
+    }
+    return resolvedByUser;
+  }
+
+  private getCourseLedgerEntry(
+    ledgerMap: Map<string, any>,
+    courseId: string,
+  ): any {
+    return ledgerMap.get(courseId) || ledgerMap.get('__global__');
+  }
 
   private findLastEnrollment(courses: any[], courseIdStr: string) {
     if (!Array.isArray(courses)) return undefined;
@@ -465,7 +632,11 @@ export class LeaderboardService {
     return undefined;
   }
 
-  private isEnrollmentAccessible(enrollment: any, user?: any): boolean {
+  private isEnrollmentAccessible(
+    enrollment: any,
+    user?: any,
+    ledgerEntry?: any,
+  ): boolean {
     if (!enrollment) return false;
     const userAccessStatus = String(user?.accessStatus || '')
       .trim()
@@ -473,16 +644,32 @@ export class LeaderboardService {
     if (
       user?.feeAccessDenied === true ||
       user?.feeBlocked === true ||
+      user?.accessBlocked === true ||
+      user?.canAccess === false ||
       LeaderboardService.BLOCKED_ENROLLMENT_STATUSES.has(userAccessStatus)
     ) {
       return false;
     }
     if (
+      enrollment.isActive === false ||
       enrollment.accessRevoked === true ||
       enrollment.feeAccessDenied === true ||
       enrollment.feeBlocked === true ||
       enrollment.accessBlocked === true ||
-      enrollment.canAccess === false
+      enrollment.canAccess === false ||
+      (Number(enrollment.pendingBalance) > 0 &&
+        enrollment.accessBlocked === true)
+    ) {
+      return false;
+    }
+    if (
+      ledgerEntry &&
+      (ledgerEntry.isActive === false ||
+        ledgerEntry.accessRevoked === true ||
+        ledgerEntry.accessBlocked === true ||
+        ledgerEntry.feeAccessDenied === true ||
+        ledgerEntry.feeBlocked === true ||
+        ledgerEntry.canAccess === false)
     ) {
       return false;
     }
@@ -490,6 +677,9 @@ export class LeaderboardService {
       enrollment.accessStatus,
       enrollment.feeStatus,
       enrollment.status,
+      ledgerEntry?.accessStatus,
+      ledgerEntry?.feeStatus,
+      ledgerEntry?.status,
     ]
       .map((val) =>
         String(val || '')
@@ -504,16 +694,16 @@ export class LeaderboardService {
     ) {
       return false;
     }
-    const rawEnd =
-      enrollment.enrollmentEndDate || enrollment.End_Date || enrollment.endDate;
-    if (rawEnd) {
-      const parsedEnd = new Date(rawEnd);
-      if (
-        !Number.isNaN(parsedEnd.getTime()) &&
-        parsedEnd.getTime() < Date.now()
-      ) {
-        return false;
-      }
+    const parsedEnd = this.parseValidAccessDate(
+      ledgerEntry?.enrollmentEndDate ||
+      ledgerEntry?.End_Date ||
+      ledgerEntry?.endDate ||
+      enrollment.enrollmentEndDate ||
+      enrollment.End_Date ||
+      enrollment.endDate,
+    );
+    if (parsedEnd && parsedEnd.getTime() < Date.now()) {
+      return false;
     }
     return true;
   }
@@ -536,8 +726,16 @@ export class LeaderboardService {
         dedupedEnrollments.set(cid, entry);
       }
     }
+    const userLedgerMap = await this.getStudentFeeLedgerMap(user._id);
     const enrolledCourses = Array.from(dedupedEnrollments.values()).filter(
-      (entry) => this.isEnrollmentAccessible(entry, user),
+      (entry) => {
+        const cid = entry?.courseId?.toString();
+        return this.isEnrollmentAccessible(
+          entry,
+          user,
+          cid ? this.getCourseLedgerEntry(userLedgerMap, cid) : undefined,
+        );
+      },
     );
     if (enrolledCourses.length === 0) {
       return { courses: [] };
@@ -569,9 +767,14 @@ export class LeaderboardService {
             'course.courseId': courseIdStr,
           })
           .select(
-            'name username avatar course createdAt accessStatus feeAccessDenied feeBlocked gamification.level gamification.rank account_Status.isVerified',
+            'name username avatar course createdAt accessStatus feeAccessDenied feeBlocked accessBlocked canAccess gamification.level gamification.rank account_Status.isVerified',
           )
           .lean();
+
+        const studentLedgers = await this.getCourseLedgerEntriesForUsers(
+          enrolledStudents.map((s: any) => s._id),
+          courseIdStr,
+        );
 
         // Compute rankings for each student with active access in this course
         const rankedStudents = enrolledStudents
@@ -580,7 +783,14 @@ export class LeaderboardService {
               student.course || [],
               courseIdStr,
             );
-            if (!this.isEnrollmentAccessible(studentEnrollment, student)) {
+            const ledgerEntry = studentLedgers.get(String(student._id));
+            if (
+              !this.isEnrollmentAccessible(
+                studentEnrollment,
+                student,
+                ledgerEntry,
+              )
+            ) {
               return null;
             }
             const stats = this.computeCourseXp(studentEnrollment);
@@ -659,7 +869,16 @@ export class LeaderboardService {
       currentUser.course || [],
       courseId,
     );
-    if (!this.isEnrollmentAccessible(currentUserEnrollment, currentUser)) {
+    const currentUserLedgerMap = await this.getStudentFeeLedgerMap(
+      currentUser._id,
+    );
+    if (
+      !this.isEnrollmentAccessible(
+        currentUserEnrollment,
+        currentUser,
+        this.getCourseLedgerEntry(currentUserLedgerMap, courseId),
+      )
+    ) {
       throw new ForbiddenException(
         'You are not enrolled in this course and cannot view its leaderboard.',
       );
@@ -687,10 +906,15 @@ export class LeaderboardService {
     const enrolledStudents = await this.userModel
       .find(filter)
       .select(
-        'name username avatar course createdAt accessStatus feeAccessDenied feeBlocked gamification.level gamification.rank gamification.activityDates account_Status.isVerified',
+        'name username avatar course createdAt accessStatus feeAccessDenied feeBlocked accessBlocked canAccess gamification.level gamification.rank gamification.activityDates account_Status.isVerified',
       )
       .limit(1000)
       .lean();
+
+    const studentLedgers = await this.getCourseLedgerEntriesForUsers(
+      enrolledStudents.map((s: any) => s._id),
+      courseId,
+    );
 
     // Map and score each enrolled student with active access for this course
     const computedList = enrolledStudents
@@ -699,7 +923,8 @@ export class LeaderboardService {
           student.course || [],
           courseId,
         );
-        if (!this.isEnrollmentAccessible(enrollment, student)) {
+        const ledgerEntry = studentLedgers.get(String(student._id));
+        if (!this.isEnrollmentAccessible(enrollment, student, ledgerEntry)) {
           return null;
         }
         const stats = this.computeCourseXp(enrollment);
@@ -801,15 +1026,15 @@ export class LeaderboardService {
     const currentStudent =
       myIndex !== -1
         ? {
-            rank: myIndex + 1,
-            courseXp: computedList[myIndex].courseXp,
-            level: computedList[myIndex].level,
-            rankTitle: computedList[myIndex].rankTitle,
-            completionPercent: computedList[myIndex].completionPercent,
-            completedClasses: computedList[myIndex].completedClasses,
-            totalClasses: computedList[myIndex].totalClasses,
-            streak: computedList[myIndex].streak,
-          }
+          rank: myIndex + 1,
+          courseXp: computedList[myIndex].courseXp,
+          level: computedList[myIndex].level,
+          rankTitle: computedList[myIndex].rankTitle,
+          completionPercent: computedList[myIndex].completionPercent,
+          completedClasses: computedList[myIndex].completedClasses,
+          totalClasses: computedList[myIndex].totalClasses,
+          streak: computedList[myIndex].streak,
+        }
         : null;
 
     let coverImage = course.coverImage || course.image || '';

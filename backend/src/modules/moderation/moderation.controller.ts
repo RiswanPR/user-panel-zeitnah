@@ -10,7 +10,8 @@ import {
 } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
-import { ModerationService, CreateReportDto } from './moderation.service';
+import { ModerationService } from './moderation.service';
+import { BlockUserDto, CreateReportDto } from './dto/moderation.dto';
 
 @Controller('moderation')
 @UseGuards(JwtAuthGuard)
@@ -19,7 +20,7 @@ export class ModerationController {
 
   @Post('block')
   @Throttle({ default: { limit: 20, ttl: 60000 } })
-  async blockUser(@Req() req: any, @Body() body: { targetUserId: string }) {
+  async blockUser(@Req() req: any, @Body() body: BlockUserDto) {
     return this.moderationService.blockUser(req.user.userId, body.targetUserId);
   }
 

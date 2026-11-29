@@ -12,6 +12,12 @@ import {
 import { Throttle } from '@nestjs/throttler';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { MatchingService } from './matching.service';
+import {
+  GetRecommendedTalentQueryDto,
+  RecordJobFeedbackDto,
+  RespondToInviteDto,
+  SendOpportunityInviteDto,
+} from './dto/matching.dto';
 
 @Controller('matching')
 export class MatchingController {
@@ -31,16 +37,13 @@ export class MatchingController {
   async getRecommendedTalent(
     @Req() req: any,
     @Param('jobId') jobId: string,
-    @Query('page') page?: string,
-    @Query('limit') limit?: string,
-    @Query('category') category?: string,
-    @Query('saved') saved?: string,
+    @Query() query: GetRecommendedTalentQueryDto,
   ) {
     return this.matchingService.getRecommendedTalent(req.user.userId, jobId, {
-      page: Number(page) || 1,
-      limit: Number(limit) || 20,
-      category,
-      saved,
+      page: query.page || 1,
+      limit: query.limit || 20,
+      category: query.category,
+      saved: query.saved,
     });
   }
 
@@ -87,7 +90,7 @@ export class MatchingController {
   async sendOpportunityInvite(
     @Req() req: any,
     @Param('jobId') jobId: string,
-    @Body() body: { candidateUserId: string; message?: string },
+    @Body() body: SendOpportunityInviteDto,
   ) {
     return this.matchingService.sendOpportunityInvite(
       req.user.userId,
@@ -117,7 +120,7 @@ export class MatchingController {
   async respondToInvite(
     @Req() req: any,
     @Param('inviteId') inviteId: string,
-    @Body() body: { response: 'interested' | 'declined' },
+    @Body() body: RespondToInviteDto,
   ) {
     return this.matchingService.respondToInvite(
       req.user.userId,
@@ -226,7 +229,7 @@ export class MatchingController {
   async recordJobFeedback(
     @Req() req: any,
     @Param('jobId') jobId: string,
-    @Body() body: { feedback: 'INTERESTED' | 'NOT_INTERESTED' },
+    @Body() body: RecordJobFeedbackDto,
   ) {
     return this.matchingService.recordJobFeedback(
       req.user.userId,

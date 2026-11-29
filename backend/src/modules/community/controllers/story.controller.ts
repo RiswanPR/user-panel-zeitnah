@@ -11,7 +11,11 @@ import {
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { StoryService } from '../services/story.service';
-import { CreateStoryDto, StoryReplyDto } from '../dto/story.dto';
+import {
+  CreateStoryDto,
+  ReactToStoryDto,
+  StoryReplyDto,
+} from '../dto/story.dto';
 import { JwtAuthGuard } from '../../../common/guards/jwt-auth.guard';
 import { CommunityOwnershipGuard } from '../guards/community-ownership.guard';
 import { NotificationsService } from '../../notifications/notifications.service';
@@ -105,7 +109,7 @@ export class StoryController {
   async reactToStory(
     @Req() req,
     @Param('id') id: string,
-    @Body() data: { type: string },
+    @Body() data: ReactToStoryDto,
   ) {
     const userId = this.getUserId(req);
     const story = await this.storyService.getStoryById(id);

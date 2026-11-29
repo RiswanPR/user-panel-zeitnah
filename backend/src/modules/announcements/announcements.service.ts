@@ -23,6 +23,7 @@ import {
   NotificationDocument,
 } from '../notifications/notification.schema';
 import { NotificationsGateway } from '../notifications/notifications.gateway';
+import { isPlatformAdmin } from '../../common/utils/role-normalization.util';
 
 @Injectable()
 export class AnnouncementsService {
@@ -76,9 +77,12 @@ export class AnnouncementsService {
     const audience = (ann.audience || '').toUpperCase();
 
     // Admins / Superusers can see all announcements
-    if (userRole === 'admin' || userRole === 'superuser') {
+    if (isPlatformAdmin(userRole)) {
       return true;
     }
+
+    const isStudent = userRole === 'student' || userRole === 'user';
+    const isEducator = userRole === 'teacher' || userRole === 'educator';
 
     // 1. Specific Users
     if (targetType === 'specific_users') {
@@ -92,40 +96,37 @@ export class AnnouncementsService {
         (r: any) => String(r).toLowerCase(),
       );
       if (
-        (userRole === 'student' || userRole === 'user') &&
+        isStudent &&
         (targetRoles.includes('students') || targetRoles.includes('student'))
       ) {
         return true;
       }
       if (
-        userRole === 'teacher' &&
-        (targetRoles.includes('teachers') || targetRoles.includes('teacher'))
+        isEducator &&
+        (targetRoles.includes('teachers') ||
+          targetRoles.includes('teacher') ||
+          targetRoles.includes('educators') ||
+          targetRoles.includes('educator'))
       ) {
         return true;
       }
       if (
-        (userRole === 'admin' || userRole === 'superuser') &&
-        targetRoles.includes('admins')
+        isPlatformAdmin(userRole) &&
+        (targetRoles.includes('admins') || targetRoles.includes('admin'))
       ) {
+        return true;
+      }
+      if (targetRoles.includes(userRole)) {
         return true;
       }
       return false;
     }
 
     if (audience === 'STUDENTS') {
-      return (
-        userRole === 'student' ||
-        userRole === 'user' ||
-        userRole === 'admin' ||
-        userRole === 'superuser'
-      );
+      return isStudent || isPlatformAdmin(userRole);
     }
-    if (audience === 'TEACHERS') {
-      return (
-        userRole === 'teacher' ||
-        userRole === 'admin' ||
-        userRole === 'superuser'
-      );
+    if (audience === 'TEACHERS' || audience === 'EDUCATORS') {
+      return isEducator || isPlatformAdmin(userRole);
     }
 
     // 3. Course-specific
@@ -452,8 +453,7 @@ export class AnnouncementsService {
     }
 
     const normalizedRole = (role || 'student').toLowerCase();
-    const isAdmin =
-      normalizedRole === 'admin' || normalizedRole === 'superuser';
+    const isAdmin = isPlatformAdmin(normalizedRole);
 
     if (!isAdmin) {
       if (!this.isAnnouncementCurrentlyActive(announcement)) {

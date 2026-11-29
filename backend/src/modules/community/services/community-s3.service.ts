@@ -55,7 +55,7 @@ export class CommunityS3Service {
       throw new BadRequestException('Invalid or empty file content');
     }
 
-    const headText = buf.toString('utf8').replace(/\u0000/g, '');
+    const headText = buf.toString('utf8').split('\0').join('');
     if (
       /^\s*(?:<\?xml[\s\S]{0,200})?(?:<!doctype\s+html|<html\b|<svg\b|<script\b)/i.test(
         headText,

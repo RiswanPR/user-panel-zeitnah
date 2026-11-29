@@ -1,5 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { getModelToken } from '@nestjs/mongoose';
+import { ForbiddenException } from '@nestjs/common';
+import { getConnectionToken, getModelToken } from '@nestjs/mongoose';
 import { LeaderboardService } from './leaderboard.service';
 import { User } from '../auth/schemas/user.schema';
 import { Course } from '../courses/schemas/course.schema';
@@ -10,8 +11,39 @@ describe('LeaderboardService', () => {
   let mockUserModel: any;
   let mockCourseModel: any;
   let mockSignedUrlService: any;
+  let mockLedgerDocs: any[];
+  let mockConnection: any;
 
   beforeEach(async () => {
+    mockLedgerDocs = [];
+    mockConnection = {
+      db: {
+        collection: jest.fn().mockImplementation((name: string) => {
+          if (name === 'student_fee_ledgers') {
+            return {
+              find: jest.fn().mockImplementation((query: any) => ({
+                toArray: jest.fn().mockImplementation(async () => {
+                  const orList = Array.isArray(query?.$or) ? query.$or : [];
+                  if (orList.length === 0) return mockLedgerDocs;
+                  return mockLedgerDocs.filter((doc) =>
+                    orList.some((clause: any) => {
+                      const target = clause?.studentId ?? clause?.userId;
+                      const owner = String(doc.studentId ?? doc.userId ?? '');
+                      if (target && Array.isArray(target.$in)) {
+                        return target.$in.map(String).includes(owner);
+                      }
+                      return target !== undefined && String(target) === owner;
+                    }),
+                  );
+                }),
+              })),
+            };
+          }
+          return { find: jest.fn().mockReturnValue({ toArray: jest.fn().mockResolvedValue([]) }) };
+        }),
+      },
+    };
+
     mockUserModel = {
       find: jest.fn(),
       findById: jest.fn(),
@@ -44,6 +76,10 @@ describe('LeaderboardService', () => {
         {
           provide: SignedUrlService,
           useValue: mockSignedUrlService,
+        },
+        {
+          provide: getConnectionToken(),
+          useValue: mockConnection,
         },
       ],
     }).compile();
@@ -240,6 +276,107 @@ describe('LeaderboardService', () => {
       expect(result.courses[0].learnerCount).toBe(1);
       // Last-wins entry has 600s = 10 min (10 XP) + 2 completed classes (50 XP) = 60 XP
       expect(result.courses[0].currentStudent.courseXp).toBe(60);
+    });
+
+    it('should exclude learners whose enrollment is deactivated or blocked in student_fee_ledgers', async () => {
+      const courseId = '507f1f77bcf86cd799439011';
+      mockUserModel.findById.mockResolvedValue({
+        _id: 'student-active',
+        course: [
+          {
+            courseId,
+            learningProgress: { totalClasses: 4, completedClasses: 2 },
+            classProgress: [{ classId: 'c1', watchedSeconds: 120, completed: true }],
+          },
+        ],
+      });
+      mockCourseModel.findById.mockResolvedValue({
+        _id: courseId,
+        name: 'Structural Engineering',
+        coverImage: '',
+        type: 'Recording',
+      });
+      mockUserModel.find.mockReturnValue({
+        select: jest.fn().mockReturnThis(),
+        limit: jest.fn().mockReturnThis(),
+        lean: jest.fn().mockResolvedValue([
+          {
+            _id: 'student-active',
+            name: 'Active',
+            createdAt: new Date('2025-01-01'),
+            course: [
+              {
+                courseId,
+                learningProgress: { totalClasses: 4, completedClasses: 2 },
+                classProgress: [{ classId: 'c1', watchedSeconds: 120, completed: true }],
+              },
+            ],
+          },
+          {
+            _id: 'student-ledger-hold',
+            name: 'Fee Hold',
+            createdAt: new Date('2025-01-01'),
+            course: [
+              {
+                courseId,
+                learningProgress: { totalClasses: 4, completedClasses: 4 },
+                classProgress: [{ classId: 'c1', watchedSeconds: 300, completed: true }],
+              },
+            ],
+          },
+          {
+            _id: 'student-inactive-enrollment',
+            name: 'Deactivated',
+            createdAt: new Date('2025-01-01'),
+            course: [
+              {
+                courseId,
+                isActive: false,
+                learningProgress: { totalClasses: 4, completedClasses: 4 },
+                classProgress: [],
+              },
+            ],
+          },
+          {
+            _id: 'student-user-blocked',
+            name: 'Access Blocked',
+            accessBlocked: true,
+            createdAt: new Date('2025-01-01'),
+            course: [
+              {
+                courseId,
+                learningProgress: { totalClasses: 4, completedClasses: 4 },
+                classProgress: [],
+              },
+            ],
+          },
+        ]),
+      });
+      mockLedgerDocs = [
+        {
+          studentId: 'student-ledger-hold',
+          courseId,
+          feeBlocked: true,
+        },
+      ];
+
+      const board = await service.getCourseLeaderboard(
+        courseId,
+        {},
+        'student-active',
+      );
+      expect(board.learners.map((l) => l.id)).toEqual(['student-active']);
+
+      mockLedgerDocs = [
+        {
+          studentId: 'student-active',
+          courseId,
+          accessRevoked: true,
+        },
+      ];
+      await expect(
+        service.getCourseLeaderboard(courseId, {}, 'student-active'),
+      ).rejects.toThrow(ForbiddenException);
     });
   });
 });
