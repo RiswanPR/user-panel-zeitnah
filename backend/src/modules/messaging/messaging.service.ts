@@ -11,6 +11,7 @@ import {
   MESSAGING_ATTACHMENT_MIME_TYPES,
   validateUploadedFile,
 } from '../../common/utils/file-validation.util';
+import { escapeRegex } from '../../common/utils/regex.util';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import {
@@ -1002,7 +1003,10 @@ export class MessagingService {
     }
 
     if (query.q && query.q.trim()) {
-      filter.body = new RegExp(query.q.trim(), 'i');
+      const escaped = escapeRegex(query.q.trim());
+      if (escaped) {
+        filter.body = new RegExp(escaped, 'i');
+      }
     }
 
     // Fetch messages sorted newest-to-oldest, then reverse for chat display

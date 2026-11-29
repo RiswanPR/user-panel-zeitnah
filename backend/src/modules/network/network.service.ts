@@ -2023,19 +2023,25 @@ export class NetworkService {
       }
     }
 
-    // Fallback: If clean is a 24-character hexadecimal ObjectId that was a connection document ID
+    // Fallback: If clean is a 24-character hexadecimal ObjectId that was a connection document ID,
+    // only allow resolving the peer when the caller is an authenticated participant of that connection.
     if (
       !userDoc &&
+      currentUserId &&
       Types.ObjectId.isValid(clean) &&
+      Types.ObjectId.isValid(currentUserId) &&
       (this.userModel as any)?.db?.collection
     ) {
       try {
+        const callerObjId = new Types.ObjectId(currentUserId);
         const connDoc = await (this.userModel as any).db
           .collection('network_connections')
-          .findOne({ _id: new Types.ObjectId(clean) });
+          .findOne({
+            _id: new Types.ObjectId(clean),
+            $or: [{ requesterId: callerObjId }, { recipientId: callerObjId }],
+          });
         if (connDoc) {
           const peerId =
-            currentUserId &&
             String(connDoc.requesterId) === String(currentUserId)
               ? connDoc.recipientId
               : connDoc.requesterId;
@@ -2107,7 +2113,14 @@ export class NetworkService {
       );
     }
 
-    // 3. Privacy check: if student has not published public profile and requester is not owner
+    // 3. Privacy check: block profileVisibility === 'PRIVATE' outright for non-owners,
+    // and withhold full profile details when publicProfilePublished === false
+    if (!isOwner && userDoc.profileVisibility === 'PRIVATE') {
+      throw new NotFoundException(
+        'Student profile not found or is no longer available.',
+      );
+    }
+
     const isPrivate = Boolean(
       userDoc.publicProfilePublished === false && !isOwner,
     );

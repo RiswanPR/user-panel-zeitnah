@@ -38,15 +38,16 @@ export class CommunityS3Service {
   ): void {
     let buf: Buffer;
     if (file.buffer && file.buffer.length >= 4) {
-      buf = file.buffer;
+      buf = file.buffer.subarray(0, 512);
     } else if (file.path && fs.existsSync(file.path)) {
       const fd = fs.openSync(file.path, 'r');
       try {
-        buf = Buffer.alloc(32);
-        const bytesRead = fs.readSync(fd, buf, 0, 32, 0);
+        const probe = Buffer.alloc(512);
+        const bytesRead = fs.readSync(fd, probe, 0, 512, 0);
         if (bytesRead < 4) {
           throw new BadRequestException('Invalid or empty file content');
         }
+        buf = probe.subarray(0, bytesRead);
       } finally {
         fs.closeSync(fd);
       }
@@ -54,7 +55,21 @@ export class CommunityS3Service {
       throw new BadRequestException('Invalid or empty file content');
     }
 
-    const mime = file.mimetype;
+    const headText = buf.toString('utf8').replace(/\u0000/g, '');
+    if (
+      /^\s*(?:<\?xml[\s\S]{0,200})?(?:<!doctype\s+html|<html\b|<svg\b|<script\b)/i.test(
+        headText,
+      )
+    ) {
+      throw new BadRequestException(
+        'File contains disallowed active HTML/SVG/script content',
+      );
+    }
+
+    const mime = String(file.mimetype || '')
+      .split(';')[0]
+      .trim()
+      .toLowerCase();
 
     // JPEG: FF D8 FF
     if (mime === 'image/jpeg') {
@@ -67,10 +82,15 @@ export class CommunityS3Service {
     // PNG: 89 50 4E 47 0D 0A 1A 0A
     else if (mime === 'image/png') {
       if (
+        buf.length < 8 ||
         buf[0] !== 0x89 ||
         buf[1] !== 0x50 ||
         buf[2] !== 0x4e ||
-        buf[3] !== 0x47
+        buf[3] !== 0x47 ||
+        buf[4] !== 0x0d ||
+        buf[5] !== 0x0a ||
+        buf[6] !== 0x1a ||
+        buf[7] !== 0x0a
       ) {
         throw new BadRequestException(
           'File content does not match PNG signature',
@@ -122,15 +142,52 @@ export class CommunityS3Service {
         );
       }
     }
-    // MP4 / MOV: ftyp or moov box at bytes 4..8
+    // DOC (CFBF): D0 CF 11 E0 A1 B1 1A E1
+    else if (mime === 'application/msword') {
+      if (
+        buf.length < 8 ||
+        buf[0] !== 0xd0 ||
+        buf[1] !== 0xcf ||
+        buf[2] !== 0x11 ||
+        buf[3] !== 0xe0 ||
+        buf[4] !== 0xa1 ||
+        buf[5] !== 0xb1 ||
+        buf[6] !== 0x1a ||
+        buf[7] !== 0xe1
+      ) {
+        throw new BadRequestException(
+          'File content does not match DOC signature',
+        );
+      }
+    }
+    // DOCX (ZIP): 50 4B 03 04
+    else if (
+      mime ===
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+    ) {
+      if (
+        buf[0] !== 0x50 ||
+        buf[1] !== 0x4b ||
+        buf[2] !== 0x03 ||
+        buf[3] !== 0x04
+      ) {
+        throw new BadRequestException(
+          'File content does not match DOCX signature',
+        );
+      }
+    }
+    // MP4 / MOV: ftyp or moov box at bytes 4..8 (fail closed if shorter than 8 bytes)
     else if (mime === 'video/mp4' || mime === 'video/quicktime') {
-      if (buf.length >= 8) {
-        const tag = buf.toString('ascii', 4, 8);
-        if (tag !== 'ftyp' && tag !== 'moov') {
-          throw new BadRequestException(
-            'File content does not match MP4/MOV signature',
-          );
-        }
+      if (buf.length < 8) {
+        throw new BadRequestException(
+          'File content does not match MP4/MOV signature',
+        );
+      }
+      const tag = buf.toString('ascii', 4, 8);
+      if (tag !== 'ftyp' && tag !== 'moov') {
+        throw new BadRequestException(
+          'File content does not match MP4/MOV signature',
+        );
       }
     }
     // WEBM: 1A 45 DF A3 (EBML header)
@@ -145,6 +202,8 @@ export class CommunityS3Service {
           'File content does not match WebM signature',
         );
       }
+    } else {
+      throw new BadRequestException(`Unsupported MIME type: ${mime || 'unknown'}`);
     }
   }
 
@@ -466,12 +525,21 @@ export class CommunityS3Service {
         body = file.buffer;
       }
 
+      const isDocument = [
+        'application/pdf',
+        'application/msword',
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      ].includes(String(file.mimetype || '').toLowerCase());
+
       const command = new PutObjectCommand({
         Bucket: this.s3Service.bucketName,
         Key: fileName,
         Body: body,
         ContentType: file.mimetype,
         ContentLength: uploadSize,
+        ...(isDocument
+          ? { ContentDisposition: `attachment; filename="${sanitizedOriginalName}"` }
+          : {}),
       });
 
       await this.s3Service.s3Client.send(command);

@@ -17,6 +17,7 @@ import {
   ApiConsumes,
   ApiBody,
 } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { JwtAuthGuard } from '../../../common/guards/jwt-auth.guard';
 import { CommunityS3Service } from '../services/community-s3.service';
@@ -37,6 +38,20 @@ export const COMMUNITY_UPLOAD_LIMITS = {
   MAX_DOCUMENT_SIZE: 50 * 1024 * 1024, // 50 MiB
 };
 
+const SAFE_TEMP_EXT_BY_MIME: Record<string, string> = {
+  'image/jpeg': '.jpg',
+  'image/png': '.png',
+  'image/gif': '.gif',
+  'image/webp': '.webp',
+  'video/mp4': '.mp4',
+  'video/webm': '.webm',
+  'video/quicktime': '.mov',
+  'application/pdf': '.pdf',
+  'application/msword': '.doc',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document':
+    '.docx',
+};
+
 const communityDiskStorage = multer.diskStorage({
   destination: (req, file, cb) => {
     const uploadDir = path.join(os.tmpdir(), 'zeitnah-community-uploads');
@@ -48,8 +63,9 @@ const communityDiskStorage = multer.diskStorage({
     cb(null, uploadDir);
   },
   filename: (req, file, cb) => {
-    const ext = path.extname(file.originalname || '').toLowerCase();
-    cb(null, `${uuidv4()}${ext}`);
+    const safeExt =
+      SAFE_TEMP_EXT_BY_MIME[String(file?.mimetype || '').toLowerCase()] || '.bin';
+    cb(null, `${uuidv4()}${safeExt}`);
   },
 });
 
@@ -77,6 +93,7 @@ export class CommunityUploadController {
   }
 
   @Post()
+  @Throttle({ default: { limit: 15, ttl: 60000 } })
   @ApiOperation({ summary: 'Upload community media (images/video/documents)' })
   @ApiConsumes('multipart/form-data')
   @ApiBody({
@@ -143,11 +160,20 @@ export class CommunityUploadController {
           '.pl',
           '.py',
           '.js',
+          '.mjs',
+          '.cjs',
           '.jsx',
           '.ts',
           '.tsx',
           '.html',
           '.htm',
+          '.xhtml',
+          '.svg',
+          '.svgz',
+          '.xml',
+          '.hta',
+          '.dll',
+          '.msi',
           '.jar',
           '.vbs',
         ];

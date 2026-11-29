@@ -24,6 +24,7 @@ import {
   getClassVideoSource,
   getUploadUrl,
   getVdoCipherEmbedUrl,
+  isTrustedVdoCipherOrigin,
   formatVdoPlayerError,
   getCourseAccessHoldInfo,
   isZeitnahNativeApp,
@@ -1340,7 +1341,7 @@ function ClassView() {
         };
 
         const handlePostMessage = (event) => {
-          if (event?.origin && event.origin.includes("vdocipher.com")) {
+          if (isTrustedVdoCipherOrigin(event?.origin)) {
             try {
               const payload = typeof event.data === "string" ? JSON.parse(event.data) : event.data;
               if (!payload || typeof payload !== "object") return;

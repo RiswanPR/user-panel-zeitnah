@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { FileText, Download, X, Loader2, ExternalLink } from 'lucide-react';
-import { getUploadUrl } from '../../utils/courseUi';
+import { getUploadUrl, isSafePreviewIframeUrl } from '../../utils/courseUi';
 
 export default function ResourcePreviewModal({ resource, onClose }) {
   const [iframeLoading, setIframeLoading] = useState(true);
@@ -18,11 +18,14 @@ export default function ResourcePreviewModal({ resource, onClose }) {
 
   const isPdf =
     type === 'pdf' ||
-    (resource?.file && String(resource.file).toLowerCase().endsWith('.pdf'));
+    (resource?.file && String(resource.file).split(/[?#]/)[0].toLowerCase().endsWith('.pdf'));
 
+  const isSvgFile = /\.(svg|svgz)(?:$|[?#])/i.test(String(resource?.file || ''));
   const isImage =
-    type === 'image' ||
-    /\.(png|jpe?g|webp|gif|svg)/i.test(String(resource?.file || ''));
+    !isSvgFile &&
+    ((type === 'image' && /\.(png|jpe?g|webp|gif)(?:$|[?#])/i.test(String(resource?.file || ''))) ||
+      /\.(png|jpe?g|webp|gif)(?:$|[?#])/i.test(String(resource?.file || '')));
+  const canEmbedPdfIframe = Boolean(isPdf && isSafePreviewIframeUrl(fileUrl));
 
   return (
     <AnimatePresence>
@@ -67,7 +70,7 @@ export default function ResourcePreviewModal({ resource, onClose }) {
                   href={fileUrl}
                   download
                   target="_blank"
-                  rel="noreferrer"
+                  rel="noopener noreferrer"
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[44px] rounded-xl bg-brand-mint hover:bg-brand-mint/90 text-brand-navy font-bold text-xs uppercase tracking-wider transition-all cursor-pointer focus-ring"
                 >
                   <Download className="w-3.5 h-3.5" />
@@ -95,7 +98,7 @@ export default function ResourcePreviewModal({ resource, onClose }) {
                   The URL for this resource is unavailable or invalid.
                 </p>
               </div>
-            ) : isPdf ? (
+            ) : canEmbedPdfIframe ? (
               <>
                 {iframeLoading && (
                   <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-neutral-950 text-white/60">
@@ -106,6 +109,7 @@ export default function ResourcePreviewModal({ resource, onClose }) {
                 <iframe
                   src={`${fileUrl}#toolbar=1&navpanes=0`}
                   onLoad={() => setIframeLoading(false)}
+                  referrerPolicy="no-referrer"
                   className="w-full h-full border-0 bg-white"
                   title={title}
                 />
@@ -128,7 +132,7 @@ export default function ResourcePreviewModal({ resource, onClose }) {
                   href={fileUrl}
                   download
                   target="_blank"
-                  rel="noreferrer"
+                  rel="noopener noreferrer"
                   className="inline-flex items-center gap-2 px-5 py-2.5 min-h-[44px] rounded-xl bg-brand-mint text-brand-navy font-bold text-xs uppercase tracking-wider hover:bg-brand-mint/90 transition-all cursor-pointer"
                 >
                   <Download className="w-4 h-4" />

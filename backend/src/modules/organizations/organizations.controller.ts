@@ -206,8 +206,13 @@ export class OrganizationsController {
   }
 
   @Get(':id/members')
-  async getMembers(@Param('id') id: string) {
-    return this.orgService.getMembers(id);
+  @UseGuards(OptionalJwtAuthGuard)
+  @Throttle({ default: { limit: 60, ttl: 60000 } })
+  async getMembers(@Param('id') id: string, @Req() req: any) {
+    const viewerId = req?.user?.userId;
+    return viewerId
+      ? this.orgService.getMembers(id, viewerId)
+      : this.orgService.getMembers(id);
   }
 
   @Post(':id/members')

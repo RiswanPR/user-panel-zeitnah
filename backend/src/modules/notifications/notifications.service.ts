@@ -1035,18 +1035,40 @@ export class NotificationsService {
    */
   async updatePreferences(userId: string, updateData: any) {
     const userObjId = this.toObjectId(userId);
+    const setPayload: Record<string, any> = {};
+
+    if (typeof updateData?.emailNotifications === 'boolean') {
+      setPayload.emailNotifications = updateData.emailNotifications;
+    }
+    if (typeof updateData?.inAppNotifications === 'boolean') {
+      setPayload.inAppNotifications = updateData.inAppNotifications;
+    }
+    if (
+      updateData?.categories &&
+      typeof updateData.categories === 'object' &&
+      !Array.isArray(updateData.categories)
+    ) {
+      const allowedCategoryKeys = [
+        'announcements',
+        'spaces',
+        'discussions',
+        'connections',
+        'opportunities',
+      ] as const;
+      for (const key of allowedCategoryKeys) {
+        if (typeof updateData.categories[key] === 'boolean') {
+          setPayload[`categories.${key}`] = updateData.categories[key];
+        }
+      }
+    }
+
+    if (Object.keys(setPayload).length === 0) {
+      return this.getPreferences(userId);
+    }
 
     const prefs = await this.prefModel.findOneAndUpdate(
       { userId: userObjId },
-      {
-        $set: {
-          emailNotifications: updateData.emailNotifications,
-          inAppNotifications: updateData.inAppNotifications,
-          ...(updateData.categories
-            ? { categories: updateData.categories }
-            : {}),
-        },
-      },
+      { $set: setPayload },
       { upsert: true, returnDocument: 'after' },
     );
 
@@ -1062,9 +1084,34 @@ export class NotificationsService {
    */
   async registerPushToken(userId: string, dto: any) {
     const userObjId = this.toObjectId(userId);
+    const rawToken =
+      typeof dto === 'string'
+        ? dto
+        : typeof dto?.token === 'string'
+          ? dto.token
+          : typeof dto?.pushToken === 'string'
+            ? dto.pushToken
+            : '';
+    const cleanToken = rawToken.trim();
+    if (!cleanToken || cleanToken.length > 512) {
+      throw new BadRequestException('Valid push token string is required');
+    }
+
+    const entry =
+      dto && typeof dto === 'object' && typeof dto.deviceId === 'string' && dto.deviceId.trim()
+        ? {
+            deviceId: dto.deviceId.trim().slice(0, 128),
+            pushToken: cleanToken,
+            ...(typeof dto.platform === 'string' &&
+            ['ios', 'android', 'web'].includes(dto.platform)
+              ? { platform: dto.platform }
+              : {}),
+          }
+        : cleanToken;
+
     await this.userModel.updateOne(
       { _id: userObjId },
-      { $addToSet: { pushTokens: dto.token || dto } },
+      { $addToSet: { pushTokens: entry } },
     );
     return { success: true, message: 'Push token registered' };
   }

@@ -13,6 +13,11 @@ import {
 import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { NotificationsService } from './notifications.service';
+import {
+  QueryNotificationsDto,
+  RegisterPushTokenDto,
+  UpdateNotificationPreferencesDto,
+} from './dto/notifications.dto';
 
 @ApiTags('In-App Notifications')
 @ApiBearerAuth()
@@ -27,7 +32,7 @@ export class NotificationsController {
 
   @Get()
   @ApiOperation({ summary: 'Get paginated notifications' })
-  async getNotifications(@Req() req, @Query() query: any) {
+  async getNotifications(@Req() req, @Query() query: QueryNotificationsDto) {
     return this.notifService.getUserNotifications(this.getUserId(req), query);
   }
 
@@ -76,13 +81,16 @@ export class NotificationsController {
 
   @Patch('preferences')
   @ApiOperation({ summary: 'Update notification preferences' })
-  async updatePreferences(@Req() req, @Body() body: any) {
+  async updatePreferences(
+    @Req() req,
+    @Body() body: UpdateNotificationPreferencesDto,
+  ) {
     return this.notifService.updatePreferences(this.getUserId(req), body);
   }
 
   @Post('push-token')
   @ApiOperation({ summary: 'Register push token' })
-  async registerPushToken(@Req() req, @Body() dto: any) {
+  async registerPushToken(@Req() req, @Body() dto: RegisterPushTokenDto) {
     return this.notifService.registerPushToken(this.getUserId(req), dto);
   }
 

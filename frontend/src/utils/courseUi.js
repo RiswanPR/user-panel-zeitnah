@@ -793,3 +793,66 @@ export function buildClassLoadError(error, defaultMessage = 'Could not load clas
   };
 }
 
+/**
+ * Validates VdoCipher player postMessage origins strictly by HTTPS protocol and exact host/subdomain match.
+ */
+export function isTrustedVdoCipherOrigin(origin) {
+  if (!origin || typeof origin !== "string") {
+    return false;
+  }
+  try {
+    const parsed = new URL(origin);
+    if (parsed.protocol !== "https:") {
+      return false;
+    }
+    const hostname = parsed.hostname.toLowerCase();
+    return hostname === "vdocipher.com" || hostname.endsWith(".vdocipher.com");
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Restricts inline resource iframe embedding to safe trusted origins (same-origin, configured API upload host,
+ * S3/VdoCipher CDNs) and blocks HTML/SVG documents from iframe rendering.
+ */
+export function isSafePreviewIframeUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== "string") {
+    return false;
+  }
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+      return false;
+    }
+    const cleanPath = parsed.pathname.toLowerCase();
+    if (cleanPath.endsWith(".svg") || cleanPath.endsWith(".svgz") || cleanPath.endsWith(".html") || cleanPath.endsWith(".htm")) {
+      return false;
+    }
+    const hostname = parsed.hostname.toLowerCase();
+    const apiHost = (() => {
+      try {
+        return new URL(uploadBaseUrl).hostname.toLowerCase();
+      } catch {
+        return "";
+      }
+    })();
+    const windowHost =
+      typeof window !== "undefined" && window.location?.hostname
+        ? window.location.hostname.toLowerCase()
+        : "";
+    return (
+      (apiHost && hostname === apiHost) ||
+      (windowHost && hostname === windowHost) ||
+      hostname === "zeitnahacademy.com" ||
+      hostname.endsWith(".zeitnahacademy.com") ||
+      hostname === "zeitnah.com" ||
+      hostname.endsWith(".zeitnah.com") ||
+      hostname.endsWith(".amazonaws.com") ||
+      hostname.endsWith(".cloudfront.net")
+    );
+  } catch {
+    return false;
+  }
+}
+

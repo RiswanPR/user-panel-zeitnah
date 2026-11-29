@@ -18,6 +18,7 @@ import {
 import { JwtAuthGuard } from '../../../common/guards/jwt-auth.guard';
 import { CommunityMediaJobService } from '../services/community-media-job.service';
 import { CommunityMusicService } from '../services/community-music.service';
+import { RetryMediaJobDto } from '../dto/retry-media-job.dto';
 
 @ApiTags('Community Media')
 @ApiBearerAuth()
@@ -42,7 +43,8 @@ export class CommunityMediaController {
     }
 
     const userId = this.getUserId(req);
-    const isAdmin = req.user?.role === 'admin';
+    const isAdmin =
+      req.user?.role === 'admin' || req.user?.primaryRole === 'ADMIN';
 
     return this.jobService.getJobStatus(mediaId, userId, isAdmin);
   }
@@ -55,15 +57,16 @@ export class CommunityMediaController {
   async retryMediaProcessing(
     @Param('mediaId') mediaId: string,
     @Req() req: any,
-    @Body() body?: any,
+    @Body() body?: RetryMediaJobDto,
   ) {
     if (!mediaId || typeof mediaId !== 'string') {
       throw new BadRequestException('Valid media ID is required');
     }
 
     const userId = this.getUserId(req);
-    const isAdmin = req.user?.role === 'admin';
-    const effectiveBody = body || req?.body || {};
+    const isAdmin =
+      req.user?.role === 'admin' || req.user?.primaryRole === 'ADMIN';
+    const effectiveBody: RetryMediaJobDto = body || {};
 
     let resolvedAudioConfig = effectiveBody?.audioConfig;
     if (resolvedAudioConfig && this.musicService) {

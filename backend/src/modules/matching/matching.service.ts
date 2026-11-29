@@ -9,6 +9,7 @@ import {
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
+import { escapeRegex } from '../../common/utils/regex.util';
 import {
   JobTalentMatch,
   JobTalentMatchDocument,
@@ -863,40 +864,40 @@ export class MatchingService {
     };
 
     if (searchCriteria.discipline) {
-      filter.primaryDiscipline = new RegExp(searchCriteria.discipline, 'i');
+      const escaped = escapeRegex(searchCriteria.discipline.trim());
+      if (escaped) filter.primaryDiscipline = new RegExp(escaped, 'i');
     }
     if (searchCriteria.sector) {
-      filter.infrastructureSectors = new RegExp(searchCriteria.sector, 'i');
+      const escaped = escapeRegex(searchCriteria.sector.trim());
+      if (escaped) filter.infrastructureSectors = new RegExp(escaped, 'i');
     }
     if (searchCriteria.software) {
-      filter['structuredSkills.softwareSkills'] = new RegExp(
-        searchCriteria.software,
-        'i',
-      );
+      const escaped = escapeRegex(searchCriteria.software.trim());
+      if (escaped) {
+        filter['structuredSkills.softwareSkills'] = new RegExp(escaped, 'i');
+      }
     }
     if (searchCriteria.skill) {
-      filter.$or = [
-        {
-          'structuredSkills.technicalSkills': new RegExp(
-            searchCriteria.skill,
-            'i',
-          ),
-        },
-        {
-          'structuredSkills.industrySkills': new RegExp(
-            searchCriteria.skill,
-            'i',
-          ),
-        },
-        { skills: new RegExp(searchCriteria.skill, 'i') },
-      ];
+      const escaped = escapeRegex(searchCriteria.skill.trim());
+      if (escaped) {
+        const skillRegex = new RegExp(escaped, 'i');
+        filter.$or = [
+          { 'structuredSkills.technicalSkills': skillRegex },
+          { 'structuredSkills.industrySkills': skillRegex },
+          { skills: skillRegex },
+        ];
+      }
     }
     if (searchCriteria.location) {
-      filter.$or = [
-        ...(filter.$or || []),
-        { location: new RegExp(searchCriteria.location, 'i') },
-        { preferredLocations: new RegExp(searchCriteria.location, 'i') },
-      ];
+      const escaped = escapeRegex(searchCriteria.location.trim());
+      if (escaped) {
+        const locRegex = new RegExp(escaped, 'i');
+        filter.$or = [
+          ...(filter.$or || []),
+          { location: locRegex },
+          { preferredLocations: locRegex },
+        ];
+      }
     }
     if (searchCriteria.minExperience !== undefined) {
       filter.yearsOfExperience = {

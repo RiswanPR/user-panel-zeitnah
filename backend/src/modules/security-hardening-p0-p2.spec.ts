@@ -1,4 +1,9 @@
-import { BadRequestException, HttpException, ValidationPipe } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  NotFoundException,
+  ValidationPipe,
+} from '@nestjs/common';
 import { Types } from 'mongoose';
 import * as jwt from 'jsonwebtoken';
 import {
@@ -19,6 +24,22 @@ import { CreateProjectDto } from './projects/dto/project.dto';
 import { ErrorReportsService } from './error-reports/error-reports.service';
 import { HlsService } from './courses/hls.service';
 import { CoursesController } from './courses/courses.controller';
+import { OrganizationsService } from './organizations/organizations.service';
+import {
+  BusinessStatus,
+  OrganizationVisibility,
+} from './organizations/schemas/organization.schema';
+import { NetworkService } from './network/network.service';
+import {
+  RegisterPushTokenDto,
+  UpdateNotificationPreferencesDto,
+} from './notifications/dto/notifications.dto';
+import { NotificationsService } from './notifications/notifications.service';
+import { RetryMediaJobDto } from './community/dto/retry-media-job.dto';
+import { CommunityS3Service } from './community/services/community-s3.service';
+import { CommunityUploadController } from './community/controllers/community-upload.controller';
+import { MatchingService } from './matching/matching.service';
+import { MessagingService } from './messaging/messaging.service';
 
 describe('Security Hardening Regression Suite (P0-P2)', () => {
   describe('P0 Upload Magic-Byte, Extension & Content Validation', () => {
@@ -314,6 +335,326 @@ describe('Security Hardening Regression Suite (P0-P2)', () => {
       });
       expect(tracker).toBe('198.51.100.22');
       expect(tracker).not.toBe('1.2.3.4');
+    });
+  });
+
+  describe('Follow-up Audit Hardening: Orgs, Profile Privacy, Notifications DTOs, ReDoS & Community Uploads', () => {
+    it('enforces organization visibility and approval status on getMembers and getOrganizationBySlug', async () => {
+      const orgId = new Types.ObjectId();
+      const ownerId = new Types.ObjectId();
+      const mockOrgModel: any = {
+        findById: jest.fn().mockReturnValue({
+          lean: jest.fn().mockResolvedValue({
+            _id: orgId,
+            name: 'Secret Infra Org',
+            slug: 'secret-infra-org',
+            visibility: OrganizationVisibility.PRIVATE,
+            status: BusinessStatus.APPROVED,
+            createdBy: ownerId,
+          }),
+        }),
+        findOne: jest.fn().mockReturnValue({
+          lean: jest.fn().mockResolvedValue({
+            _id: orgId,
+            name: 'Suspended Org',
+            slug: 'suspended-org',
+            visibility: OrganizationVisibility.PUBLIC,
+            status: BusinessStatus.SUSPENDED,
+            createdBy: ownerId,
+          }),
+        }),
+      };
+      const mockMembershipModel: any = {
+        findOne: jest.fn().mockResolvedValue(null),
+        find: jest.fn().mockReturnValue({
+          populate: jest.fn().mockReturnValue({
+            lean: jest.fn().mockResolvedValue([]),
+          }),
+        }),
+        countDocuments: jest.fn().mockResolvedValue(1),
+      };
+      const orgService = new OrganizationsService(
+        mockOrgModel,
+        mockMembershipModel,
+        {} as any,
+      );
+
+      await expect(orgService.getMembers('not-an-id')).rejects.toThrow(
+        BadRequestException,
+      );
+      await expect(
+        orgService.getMembers(orgId.toHexString()),
+      ).rejects.toThrow(ForbiddenException);
+      await expect(
+        orgService.getOrganizationBySlug('suspended-org'),
+      ).rejects.toThrow(ForbiddenException);
+
+      const ownerMembers = await orgService.getMembers(
+        orgId.toHexString(),
+        ownerId.toHexString(),
+      );
+      expect(ownerMembers).toEqual([]);
+    });
+
+    it('blocks profileVisibility === PRIVATE in NetworkService.getStudentProfile and restricts connectionId fallback to participants', async () => {
+      const targetUserId = new Types.ObjectId();
+      const callerId = new Types.ObjectId();
+      const mockConnCollection = {
+        findOne: jest.fn().mockResolvedValue(null),
+      };
+      const mockUserModel: any = {
+        findOne: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue({
+            _id: targetUserId,
+            name: 'Private User',
+            username: 'privateuser',
+            profileVisibility: 'PRIVATE',
+            publicProfilePublished: true,
+          }),
+        }),
+        db: { collection: jest.fn().mockReturnValue(mockConnCollection) },
+      };
+      const networkService = new NetworkService(
+        mockUserModel,
+        {} as any,
+        { findOne: jest.fn().mockReturnValue({ exec: jest.fn().mockResolvedValue(null) }) } as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+      );
+
+      await expect(
+        networkService.getStudentProfile('privateuser', callerId.toHexString()),
+      ).rejects.toThrow(NotFoundException);
+
+      // Connection ID fallback when caller is NOT a participant must scope $or query to caller
+      mockUserModel.findOne.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(null),
+      });
+      const thirdPartyConnId = new Types.ObjectId().toHexString();
+      await expect(
+        networkService.getStudentProfile(thirdPartyConnId, callerId.toHexString()),
+      ).rejects.toThrow(NotFoundException);
+      expect(mockConnCollection.findOne).toHaveBeenCalledWith(
+        expect.objectContaining({
+          _id: new Types.ObjectId(thirdPartyConnId),
+          $or: [
+            { requesterId: callerId },
+            { recipientId: callerId },
+          ],
+        }),
+      );
+    });
+
+    it('validates notification & media-retry DTOs strictly and sanitizes NotificationsService writes', async () => {
+      const pipe = new ValidationPipe({
+        whitelist: true,
+        forbidNonWhitelisted: true,
+        transform: true,
+      });
+
+      await expect(
+        pipe.transform(
+          { emailNotifications: true, maliciousField: { $ne: null } },
+          { type: 'body', metatype: UpdateNotificationPreferencesDto },
+        ),
+      ).rejects.toThrow(BadRequestException);
+
+      await expect(
+        pipe.transform(
+          { token: 'abc', platform: 'rooted-shell' },
+          { type: 'body', metatype: RegisterPushTokenDto },
+        ),
+      ).rejects.toThrow(BadRequestException);
+
+      await expect(
+        pipe.transform(
+          { trimStart: -5, extraAdminFlag: true },
+          { type: 'body', metatype: RetryMediaJobDto },
+        ),
+      ).rejects.toThrow(BadRequestException);
+
+      const mockUserModel: any = { updateOne: jest.fn().mockResolvedValue({}) };
+      const mockPrefModel: any = {
+        findOneAndUpdate: jest.fn().mockResolvedValue({ emailNotifications: false }),
+      };
+      const notifService = new NotificationsService(
+        {} as any,
+        mockPrefModel,
+        mockUserModel,
+        {} as any,
+      );
+      const validUserId = new Types.ObjectId().toHexString();
+
+      await expect(
+        notifService.registerPushToken(validUserId, { unexpected: true }),
+      ).rejects.toThrow(BadRequestException);
+
+      await notifService.registerPushToken(validUserId, {
+        deviceId: 'dev-1',
+        pushToken: 'fcm-token-123',
+        platform: 'android',
+      });
+      expect(mockUserModel.updateOne).toHaveBeenCalledWith(
+        { _id: new Types.ObjectId(validUserId) },
+        {
+          $addToSet: {
+            pushTokens: {
+              deviceId: 'dev-1',
+              pushToken: 'fcm-token-123',
+              platform: 'android',
+            },
+          },
+        },
+      );
+    });
+
+    it('escapes ReDoS metacharacters in MatchingService.searchTalent and MessagingService.getMessages', async () => {
+      const orgId = new Types.ObjectId().toHexString();
+      const userId = new Types.ObjectId().toHexString();
+
+      let capturedTalentFilter: any = null;
+      const matchingService = new MatchingService(
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {
+          findOne: jest.fn().mockResolvedValue({
+            role: 'OWNER',
+            status: 'ACTIVE',
+          }),
+        } as any,
+        {
+          countDocuments: jest.fn().mockImplementation((f) => {
+            capturedTalentFilter = f;
+            return Promise.resolve(0);
+          }),
+          find: jest.fn().mockReturnValue({
+            select: jest.fn().mockReturnValue({
+              sort: jest.fn().mockReturnValue({
+                skip: jest.fn().mockReturnValue({
+                  limit: jest.fn().mockReturnValue({
+                    lean: jest.fn().mockResolvedValue([]),
+                  }),
+                }),
+              }),
+            }),
+          }),
+        } as any,
+      );
+
+      await matchingService.searchTalent(userId, orgId, {
+        discipline: '(a+)+$',
+        skill: 'C++[test]*',
+      });
+      expect(capturedTalentFilter.primaryDiscipline.source).toBe('\\(a\\+\\)\\+\\$');
+      expect(capturedTalentFilter.$or[0]['structuredSkills.technicalSkills'].source).toBe(
+        'C\\+\\+\\[test\\]\\*',
+      );
+
+      const convId = new Types.ObjectId();
+      let capturedMessageFilter: any = null;
+      const messagingService = new MessagingService(
+        {
+          findById: jest.fn().mockReturnValue({
+            lean: jest.fn().mockResolvedValue({
+              _id: convId,
+              members: [{ userId: new Types.ObjectId(userId) }],
+              participants: [new Types.ObjectId(userId)],
+            }),
+          }),
+        } as any,
+        {
+          find: jest.fn().mockImplementation((f) => {
+            capturedMessageFilter = f;
+            return {
+              populate: jest.fn().mockReturnThis(),
+              sort: jest.fn().mockReturnThis(),
+              limit: jest.fn().mockReturnThis(),
+              lean: jest.fn().mockResolvedValue([]),
+            };
+          }),
+        } as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+      );
+
+      await messagingService.getMessages(userId, convId.toHexString(), {
+        q: '(.*)+[evil]',
+      } as any);
+      expect(capturedMessageFilter.body.source).toBe('\\(\\.\\*\\)\\+\\[evil\\]');
+    });
+
+    it('validates DOC/DOCX/MP4 magic bytes, blocks SVG payloads, and sets attachment disposition in CommunityS3Service', async () => {
+      const mockSend = jest.fn().mockResolvedValue({});
+      const s3Service = new CommunityS3Service({
+        bucketName: 'zeitnah-test',
+        region: 'ap-south-1',
+        s3Client: { send: mockSend },
+      } as any);
+      const controller = new CommunityUploadController(s3Service);
+
+      // Short < 8 byte MP4 buffer rejected
+      expect(() =>
+        s3Service.validateMagicBytes({
+          mimetype: 'video/mp4',
+          buffer: Buffer.from([0x00, 0x00, 0x00, 0x20]),
+        }),
+      ).toThrow(BadRequestException);
+
+      // Active SVG disguised as DOCX rejected
+      expect(() =>
+        s3Service.validateMagicBytes({
+          mimetype:
+            'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+          buffer: Buffer.from('<svg onload="alert(1)"></svg>'),
+        }),
+      ).toThrow(BadRequestException);
+
+      // Invalid .doc rejected, valid CFBF .doc accepted
+      expect(() =>
+        s3Service.validateMagicBytes({
+          mimetype: 'application/msword',
+          buffer: Buffer.from('not-a-doc-file'),
+        }),
+      ).toThrow(BadRequestException);
+
+      s3Service.validateMagicBytes({
+        mimetype: 'application/msword',
+        buffer: Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]),
+      });
+
+      // .svg filename rejected by upload controller
+      await expect(
+        controller.uploadFile(
+          {
+            originalname: 'badge.svg',
+            mimetype: 'image/png',
+            size: 32,
+            buffer: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+          } as any,
+          { user: { userId: 'u1' } },
+        ),
+      ).rejects.toThrow(BadRequestException);
+
+      // PDF upload sets ContentDisposition: attachment
+      await s3Service.uploadCommunityMedia(
+        {
+          originalname: 'spec.pdf',
+          mimetype: 'application/pdf',
+          size: 16,
+          buffer: Buffer.from('%PDF-1.4\nhello'),
+        },
+        'u1',
+      );
+      expect(mockSend).toHaveBeenCalledTimes(1);
+      expect(mockSend.mock.calls[0][0].input.ContentDisposition).toBe(
+        'attachment; filename="spec.pdf"',
+      );
     });
   });
 });

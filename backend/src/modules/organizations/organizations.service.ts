@@ -435,6 +435,46 @@ export class OrganizationsService {
     };
   }
 
+  private async isViewerAuthorizedForOrg(
+    org: any,
+    viewerUserId?: string,
+  ): Promise<boolean> {
+    if (!viewerUserId || !Types.ObjectId.isValid(viewerUserId)) {
+      return false;
+    }
+    if (String(org.createdBy) === String(viewerUserId)) {
+      return true;
+    }
+    const mem = await this.membershipModel.findOne({
+      organizationId: org._id,
+      userId: new Types.ObjectId(viewerUserId),
+      status: MembershipStatus.ACTIVE,
+    });
+    return Boolean(mem);
+  }
+
+  private async assertOrgReadableByViewer(
+    org: any,
+    viewerUserId?: string,
+  ): Promise<boolean> {
+    const isApproved =
+      org.status === BusinessStatus.APPROVED ||
+      org.verificationStatus === OrganizationVerificationStatus.VERIFIED ||
+      org.status === undefined;
+    const isPrivate = org.visibility === OrganizationVisibility.PRIVATE;
+    const isAuthorizedViewer = await this.isViewerAuthorizedForOrg(
+      org,
+      viewerUserId,
+    );
+
+    if ((!isApproved || isPrivate) && !isAuthorizedViewer) {
+      throw new ForbiddenException(
+        'This organization is private or not publicly available',
+      );
+    }
+    return isAuthorizedViewer;
+  }
+
   /**
    * Get single organization details by slug
    */
@@ -450,25 +490,10 @@ export class OrganizationsService {
       throw new NotFoundException(`Organization '${slug}' not found`);
     }
 
-    // Check visibility if not approved
-    const isApproved =
-      org.status === BusinessStatus.APPROVED ||
-      org.verificationStatus === OrganizationVerificationStatus.VERIFIED ||
-      org.status === undefined;
-
-    let isAuthorizedViewer = false;
-    if (viewerUserId) {
-      if (String(org.createdBy) === viewerUserId) {
-        isAuthorizedViewer = true;
-      } else {
-        const mem = await this.membershipModel.findOne({
-          organizationId: org._id,
-          userId: new Types.ObjectId(viewerUserId),
-          status: MembershipStatus.ACTIVE,
-        });
-        if (mem) isAuthorizedViewer = true;
-      }
-    }
+    const isAuthorizedViewer = await this.assertOrgReadableByViewer(
+      org,
+      viewerUserId,
+    );
 
     const memberCount = await this.membershipModel.countDocuments({
       organizationId: org._id,
@@ -525,7 +550,7 @@ export class OrganizationsService {
   /**
    * Get single organization details by ID
    */
-  async getOrganizationById(id: string) {
+  async getOrganizationById(id: string, viewerUserId?: string) {
     if (!Types.ObjectId.isValid(id)) {
       throw new BadRequestException('Invalid organization ID');
     }
@@ -533,6 +558,8 @@ export class OrganizationsService {
     if (!org) {
       throw new NotFoundException('Organization not found');
     }
+
+    await this.assertOrgReadableByViewer(org, viewerUserId);
 
     const memberCount = await this.membershipModel.countDocuments({
       organizationId: org._id,
@@ -933,8 +960,18 @@ export class OrganizationsService {
   /**
    * List members of an organization with safe user projections
    */
-  async getMembers(orgId: string) {
+  async getMembers(orgId: string, viewerUserId?: string) {
+    if (!Types.ObjectId.isValid(orgId)) {
+      throw new BadRequestException('Invalid organization ID');
+    }
     const orgObjId = new Types.ObjectId(orgId);
+    const org = await this.orgModel.findById(orgObjId).lean();
+    if (!org) {
+      throw new NotFoundException('Organization not found');
+    }
+
+    await this.assertOrgReadableByViewer(org, viewerUserId);
+
     const memberships = await this.membershipModel
       .find({ organizationId: orgObjId, status: MembershipStatus.ACTIVE })
       .populate(

@@ -594,18 +594,27 @@ export class ProfileService {
     }
 
     // 3. Fallback: If clean is a 24-character hexadecimal ObjectId that was not a user _id,
-    // check if it is a network_connections relationship document ID
+    // check if it is a network_connections relationship document belonging to requesterUserId
     if (
       !user &&
+      requesterUserId &&
       Types.ObjectId.isValid(clean) &&
+      Types.ObjectId.isValid(requesterUserId) &&
       (this.userModel as any)?.db?.collection
     ) {
       try {
+        const callerObjId = new Types.ObjectId(requesterUserId);
         const connDoc = await (this.userModel as any).db
           .collection('network_connections')
-          .findOne({ _id: new Types.ObjectId(clean) });
+          .findOne({
+            _id: new Types.ObjectId(clean),
+            $or: [{ requesterId: callerObjId }, { recipientId: callerObjId }],
+          });
         if (connDoc) {
-          const peerUserId = connDoc.recipientId || connDoc.requesterId;
+          const peerUserId =
+            String(connDoc.requesterId) === String(requesterUserId)
+              ? connDoc.recipientId
+              : connDoc.requesterId;
           if (peerUserId) {
             user = await this.userModel
               .findOne({
