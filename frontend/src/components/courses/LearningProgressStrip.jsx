@@ -57,6 +57,32 @@ const LearningProgressStrip = memo(function LearningProgressStrip({ courses = []
   }
 
   const easePremium = [0.16, 1, 0.3, 1];
+  const metricCards = [
+    {
+      id: "enrolled",
+      label: "Enrolled",
+      value: String(telemetry.enrolledCount).padStart(2, "0"),
+      icon: BookOpen,
+      iconClass: "text-slate-300",
+      valueClass: "text-white",
+    },
+    {
+      id: "active",
+      label: "Active Tracks",
+      value: String(telemetry.inProgressCount).padStart(2, "0"),
+      icon: Layers,
+      iconClass: "text-[#f6ed4a]",
+      valueClass: "text-white",
+    },
+    {
+      id: "completed",
+      label: "Completed",
+      value: String(telemetry.completedCount).padStart(2, "0"),
+      icon: CheckCircle2,
+      iconClass: "text-[#9fd5b2]",
+      valueClass: "text-white",
+    },
+  ];
 
   return (
     <motion.section
@@ -66,21 +92,38 @@ const LearningProgressStrip = memo(function LearningProgressStrip({ courses = []
       aria-label="Student Learning Progress Intelligence"
       className="w-full"
     >
-      <div className="relative overflow-hidden rounded-2xl border border-border/80 bg-surface-card bg-gradient-to-r from-white via-[#E8F3EC]/35 to-white dark:from-transparent dark:to-transparent p-4 sm:p-5 shadow-xs">
-        {/* Subtle accent hairline */}
-        <div className="zn-hairline-mint" />
+      <div className="relative overflow-hidden rounded-2xl border border-white/10 bg-gradient-to-br from-[#070B14] via-[#0B111E] to-[#040607] p-4 sm:p-5 lg:px-6 shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_20px_50px_rgba(0,0,0,0.45)]">
+        {/* Top directional hairline highlight */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute top-0 inset-x-0 h-px bg-gradient-to-r from-transparent via-[#9fd5b2]/55 to-transparent"
+        />
 
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        {/* Ambient directional/radial lighting */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -top-16 -left-12 w-56 h-56 rounded-full bg-[#9fd5b2]/12 blur-[70px]"
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -bottom-20 right-16 w-64 h-64 rounded-full bg-[#6C2BFF]/12 blur-[80px]"
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -top-14 right-4 w-44 h-44 rounded-full bg-[#f6ed4a]/8 blur-[70px]"
+        />
+
+        <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-4 sm:gap-5">
           {/* ── Left Indicator Label ── */}
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-brand-surface-subtle dark:bg-brand-mint/10 border border-emerald-600/20 dark:border-brand-mint/25 flex items-center justify-center text-brand-primary dark:text-brand-mint shrink-0 shadow-sm">
+          <div className="flex items-center gap-3.5 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#9fd5b2]/20 via-[#9fd5b2]/10 to-[#6C2BFF]/15 border border-[#9fd5b2]/30 flex items-center justify-center text-[#9fd5b2] shrink-0 shadow-[0_0_20px_rgba(159,213,178,0.16)]">
               <TrendingUp className="w-4 h-4" />
             </div>
-            <div>
-              <span className="text-[10px] font-mono font-bold uppercase tracking-[0.18em] text-text-muted">
+            <div className="min-w-0">
+              <span className="block text-[10px] font-mono font-bold uppercase tracking-[0.2em] text-[#9fd5b2]/85">
                 LEARNING TELEMETRY
               </span>
-              <h3 className="text-sm font-heading font-extrabold text-text-primary tracking-tight uppercase">
+              <h3 className="text-sm sm:text-base font-heading font-extrabold text-white tracking-tight uppercase">
                 Active Learning Progress
               </h3>
             </div>
@@ -88,51 +131,30 @@ const LearningProgressStrip = memo(function LearningProgressStrip({ courses = []
 
           {/* ── Metric Grid ── */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-6 items-center">
-            {/* 1. Enrolled */}
-            <div className="border-l border-border pl-3">
-              <div className="flex items-center gap-1.5 text-[10px] font-mono text-text-muted uppercase">
-                <BookOpen className="w-3 h-3 text-text-faint" />
-                <span>Enrolled</span>
+            {metricCards.map(({ id, label, value, icon: Icon, iconClass, valueClass }) => (
+              <div key={id} className="border-l border-white/10 pl-3 min-w-0">
+                <div className="flex items-center gap-1.5 text-[10px] font-mono text-slate-400 uppercase tracking-wider">
+                  <Icon className={`w-3 h-3 shrink-0 ${iconClass}`} />
+                  <span className="truncate">{label}</span>
+                </div>
+                <p className={`font-heading font-extrabold text-lg sm:text-xl font-mono mt-0.5 tabular-nums ${valueClass}`}>
+                  {value}
+                </p>
               </div>
-              <p className="font-heading font-extrabold text-lg sm:text-xl text-text-primary font-mono mt-0.5">
-                {String(telemetry.enrolledCount).padStart(2, "0")}
-              </p>
-            </div>
-
-            {/* 2. In Progress */}
-            <div className="border-l border-border pl-3">
-              <div className="flex items-center gap-1.5 text-[10px] font-mono text-text-muted uppercase">
-                <Layers className="w-3 h-3 text-amber-600 dark:text-brand-yellow" />
-                <span>Active Tracks</span>
-              </div>
-              <p className="font-heading font-extrabold text-lg sm:text-xl text-text-primary font-mono mt-0.5">
-                {String(telemetry.inProgressCount).padStart(2, "0")}
-              </p>
-            </div>
-
-            {/* 3. Completed */}
-            <div className="border-l border-border pl-3">
-              <div className="flex items-center gap-1.5 text-[10px] font-mono text-text-muted uppercase">
-                <CheckCircle2 className="w-3 h-3 text-emerald-700 dark:text-brand-mint" />
-                <span>Completed</span>
-              </div>
-              <p className="font-heading font-extrabold text-lg sm:text-xl text-text-primary font-mono mt-0.5">
-                {String(telemetry.completedCount).padStart(2, "0")}
-              </p>
-            </div>
+            ))}
 
             {/* 4. Average Progress */}
-            <div className="border-l border-border pl-3">
-              <div className="text-[10px] font-mono text-text-muted uppercase">
+            <div className="border-l border-white/10 pl-3 min-w-0">
+              <div className="text-[10px] font-mono text-slate-400 uppercase tracking-wider truncate">
                 Average Completion
               </div>
               <div className="flex items-center gap-2 mt-0.5">
-                <span className="font-heading font-extrabold text-lg sm:text-xl text-brand-navy dark:text-brand-mint font-mono">
+                <span className="font-heading font-extrabold text-lg sm:text-xl text-[#9fd5b2] font-mono tabular-nums">
                   {telemetry.averageProgress}%
                 </span>
-                <div className="w-16 h-1.5 rounded-full bg-slate-100 dark:bg-surface-elevated border border-border/40 overflow-hidden hidden sm:block">
+                <div className="w-16 h-1.5 rounded-full bg-white/10 border border-white/10 overflow-hidden hidden sm:block">
                   <div
-                    className="h-full rounded-full bg-gradient-to-r from-emerald-600 to-brand-mint dark:from-brand-mint dark:to-brand-mint"
+                    className="h-full rounded-full bg-gradient-to-r from-[#9fd5b2] via-[#6C2BFF]/80 to-[#f6ed4a]"
                     style={{ width: `${telemetry.averageProgress}%` }}
                   />
                 </div>

@@ -137,5 +137,13 @@ describe('P1 UI, Overlay, Media Fallback & Metadata Consistency', () => {
     assert.match(authCtx, /status === 429/);
     assert.match(loginPage, /<form[\s\S]*type="submit"/);
     assert.match(otpPage, /<form[\s\S]*type="submit"/);
+
+    const progressStrip = fs.readFileSync(
+      path.join(SRC_ROOT, 'components/courses/LearningProgressStrip.jsx'),
+      'utf8',
+    );
+    assert.match(progressStrip, /from-\[#070B14\][\s\S]*to-\[#040607\]/);
+    assert.match(progressStrip, /border-white\/10/);
+    assert.doesNotMatch(progressStrip, /from-white/);
   });
 });
