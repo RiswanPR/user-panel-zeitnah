@@ -81,6 +81,7 @@ export class NetworkConnectionsService {
       'account_Status.isDeleted': { $ne: true },
       'account_Status.isBlocked': { $ne: true },
       profileVisibility: { $ne: 'PRIVATE' },
+      publicProfilePublished: { $ne: false },
     };
 
     // Role filter (Student, Educator, Professional, Mentor, Recruiter, Founder)

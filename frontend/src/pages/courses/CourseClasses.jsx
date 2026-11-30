@@ -244,7 +244,12 @@ function CourseClasses() {
         <div className="space-y-4">
           <div className="flex flex-wrap gap-2 items-center">
             <span className="rounded-md border border-brand-mint/20 bg-brand-mint/10 px-2.5 py-1 text-[10px] font-mono font-bold uppercase tracking-wider text-brand-mint">
-              MODULE {String(chapter?.order || chapterCode || "01").replace(/\D/g, "") || "01"}
+              MODULE{" "}
+              {String(
+                Number.isFinite(Number(chapter?.order)) && Number(chapter?.order) > 0
+                  ? Number(chapter.order)
+                  : 1
+              ).padStart(2, "0")}
             </span>
             <span
               className={`rounded-md border px-2.5 py-1 text-[10px] font-mono font-bold uppercase tracking-wider ${purchased

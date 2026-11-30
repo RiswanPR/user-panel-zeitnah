@@ -26,6 +26,7 @@ import {
 import toast from 'react-hot-toast';
 import { organizationService } from '../../services/organizationService';
 import { opportunityService } from '../../services/opportunityService';
+import BusinessLogo from '../../components/business/BusinessLogo';
 import { AuthContext } from '../../context/AuthContext';
 import { useActiveProfile } from '../../context/ActiveProfileContext';
 import { toSafeExternalUrl } from '../../utils/courseUi';
@@ -268,27 +269,17 @@ export default function PublicBusinessProfilePage() {
       <div className="p-8 rounded-3xl bg-surface-card border border-border shadow-2xl space-y-6">
         <div className="flex flex-col md:flex-row md:items-start justify-between gap-6">
           <div className="flex items-start gap-5">
-            <div className="w-20 h-20 rounded-2xl bg-surface-elevated border border-border flex items-center justify-center overflow-hidden shrink-0 shadow-lg">
-              {business.logo ? (
-                <img
-                  src={business.logo}
-                  alt={business.name}
-                  className="w-full h-full object-cover"
-                />
-              ) : (
-                <Building2 className="w-10 h-10 text-brand-mint" />
-              )}
-            </div>
+            <BusinessLogo logo={business.logo} name={business.name} size="xl" />
 
-            <div className="space-y-1.5">
+            <div className="space-y-1.5 min-w-0">
               <div className="flex items-center gap-2.5 flex-wrap">
                 <h1 className="text-2xl sm:text-3xl font-heading font-extrabold text-text-primary tracking-tight">
                   {business.name}
                 </h1>
 
                 {isVerified && (
-                  <span className="flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
-                    <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 whitespace-nowrap shrink-0">
+                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
                     <span>Verified Infrastructure Partner</span>
                   </span>
                 )}
@@ -300,8 +291,8 @@ export default function PublicBusinessProfilePage() {
 
               {business.location && (
                 <p className="text-xs text-text-muted flex items-center gap-1">
-                  <MapPin className="w-3.5 h-3.5 text-text-faint" />
-                  <span>{business.location}</span>
+                  <MapPin className="w-3.5 h-3.5 text-text-faint shrink-0" />
+                  <span>{String(business.location).replace(/\s*,\s*/g, ', ')}</span>
                 </p>
               )}
             </div>

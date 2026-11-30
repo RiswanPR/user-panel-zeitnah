@@ -118,14 +118,16 @@ export default function MainLayout({ children }) {
 
       {/* ── Sleek Top Navigation Bar (Courses First, Search, Notifications, Profile) ── */}
       {!isClassroomActive && (
-        <MainNavbar
-          user={user}
-          profile={authoritativeProfile}
-          onRequestLogout={requestLogout || logout}
-          unreadMessagesCount={unreadMessagesCount}
-          unreadOpportunitiesCount={unreadOpportunitiesCount}
-          position={position}
-        />
+        !isReelsActive && (
+          <MainNavbar
+            user={user}
+            profile={authoritativeProfile}
+            onRequestLogout={requestLogout || logout}
+            unreadMessagesCount={unreadMessagesCount}
+            unreadOpportunitiesCount={unreadOpportunitiesCount}
+            position={position}
+          />
+        )
       )}
 
       <div className="flex-1 flex flex-col relative">
@@ -138,8 +140,8 @@ export default function MainLayout({ children }) {
           Suppressed inside active mobile conversation
           ═══════════════════════════════════════════════ */}
         {!isMessagesActiveConversation && !isReelsActive && !isClassroomActive && (
-          <div className="fixed bottom-0 inset-x-0 z-40 md:hidden pb-[env(safe-area-inset-bottom,0px)] pointer-events-none">
-            <div className="mx-3 mb-2.5 px-2 py-1.5 rounded-2xl bg-surface/95 border border-border backdrop-blur-2xl shadow-[0_-8px_32px_rgba(0,0,0,0.25)] pointer-events-auto">
+          <div className="fixed bottom-0 inset-x-0 z-40 md:hidden pointer-events-auto">
+            <div className="px-2 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom,0px))] border-t border-border bg-surface/95 backdrop-blur-2xl shadow-[0_-8px_32px_rgba(0,0,0,0.25)]">
               <nav className="flex items-center justify-around" aria-label="Mobile Bottom Navigation">
                 {/* 1. Courses (First) */}
                 <Link
@@ -294,7 +296,7 @@ export default function MainLayout({ children }) {
             ? 'pb-0'
             : location.pathname.startsWith('/messages')
               ? 'pb-[calc(5.5rem+env(safe-area-inset-bottom,0px))] md:pb-0'
-              : 'pb-[calc(7.5rem+env(safe-area-inset-bottom,0px))] md:pb-6'
+              : 'pb-[calc(6rem+env(safe-area-inset-bottom,0px))] md:pb-6'
             }`}
         >
           <div

@@ -89,6 +89,35 @@ export class OrganizationsService {
     private readonly notificationsService?: NotificationsService,
   ) {}
 
+  private async signOrgLogo(logo?: string | null): Promise<string | undefined> {
+    if (!logo) return logo ?? undefined;
+    if (!this.signedUrlService) return logo;
+    const trimmed = logo.trim();
+    if (!trimmed) return undefined;
+    if (!trimmed.includes('.amazonaws.com') && /^https?:\/\//i.test(trimmed)) {
+      return trimmed;
+    }
+    const cleanUrl = trimmed.split('?')[0];
+    try {
+      return await this.signedUrlService.generateSignedImageUrl(
+        cleanUrl,
+        86400 * 7,
+      );
+    } catch {
+      return trimmed;
+    }
+  }
+
+  private async signOrganizationDoc<T extends Record<string, any>>(
+    org: T,
+  ): Promise<T> {
+    if (!org?.logo) return org;
+    return {
+      ...org,
+      logo: await this.signOrgLogo(org.logo),
+    };
+  }
+
   /**
    * Create an organization / business.
    * STRICT AUTHORIZATION: Only 'RECRUITER' and 'FOUNDER' profile roles (or admin) can create businesses.
@@ -413,14 +442,19 @@ export class OrganizationsService {
       }
     }
 
-    const data = docs.map((org) => ({
-      ...org,
-      isVerified:
-        org.status === BusinessStatus.APPROVED ||
-        org.verificationStatus === OrganizationVerificationStatus.VERIFIED,
-      memberCount: countMap.get(String(org._id)) || 1,
-      activeJobCount: jobCountMap.get(String(org._id)) || 0,
-    }));
+    const data = await Promise.all(
+      docs.map(async (org) => {
+        const signedOrg = await this.signOrganizationDoc(org);
+        return {
+          ...signedOrg,
+          isVerified:
+            org.status === BusinessStatus.APPROVED ||
+            org.verificationStatus === OrganizationVerificationStatus.VERIFIED,
+          memberCount: countMap.get(String(org._id)) || 1,
+          activeJobCount: jobCountMap.get(String(org._id)) || 0,
+        };
+      }),
+    );
 
     return {
       data,
@@ -530,8 +564,9 @@ export class OrganizationsService {
       });
     }
 
+    const signedOrg = await this.signOrganizationDoc(org);
     return {
-      ...org,
+      ...signedOrg,
       isVerified:
         org.status === BusinessStatus.APPROVED ||
         org.verificationStatus === OrganizationVerificationStatus.VERIFIED,
@@ -577,8 +612,9 @@ export class OrganizationsService {
       });
     }
 
+    const signedOrg = await this.signOrganizationDoc(org);
     return {
-      ...org,
+      ...signedOrg,
       isVerified:
         org.status === BusinessStatus.APPROVED ||
         org.verificationStatus === OrganizationVerificationStatus.VERIFIED,
@@ -646,8 +682,9 @@ export class OrganizationsService {
           ]);
         }
 
+        const signedOrg = await this.signOrganizationDoc(org);
         return {
-          ...org,
+          ...signedOrg,
           userRole:
             roleMap.get(String(org._id)) ||
             (String(org.createdBy) === userId
@@ -853,8 +890,12 @@ export class OrganizationsService {
         .lean(),
     ]);
 
+    const signedDocs = await Promise.all(
+      docs.map((org) => this.signOrganizationDoc(org)),
+    );
+
     return {
-      data: docs,
+      data: signedDocs,
       total,
       page,
       limit,

@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { organizationService } from '../../services/organizationService';
+import BusinessLogo from '../../components/business/BusinessLogo';
 import {
   INFRASTRUCTURE_SPECIALIZATIONS,
 } from '../../constants/infrastructureTaxonomy';
@@ -148,13 +149,7 @@ export default function BusinessDiscoveryPage() {
                 <div className="space-y-4">
                   {/* Header */}
                   <div className="flex items-start justify-between gap-3">
-                    <div className="w-14 h-14 rounded-2xl bg-surface-elevated border border-border flex items-center justify-center overflow-hidden shrink-0">
-                      {org.logo ? (
-                        <img src={org.logo} alt={org.name} className="w-full h-full object-cover" />
-                      ) : (
-                        <Building2 className="w-7 h-7 text-brand-mint" />
-                      )}
-                    </div>
+                    <BusinessLogo logo={org.logo} name={org.name} size="lg" />
 
                     {isVerified && (
                       <span className="flex items-center gap-1 text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">

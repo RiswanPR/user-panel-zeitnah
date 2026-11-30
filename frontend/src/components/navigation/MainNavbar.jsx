@@ -275,7 +275,7 @@ export default function MainNavbar({
                   </span>
                   <span
                     className="font-mono tracking-[0.16em] uppercase text-brand-mint/80 group-hover:text-brand-mint transition-colors duration-200"
-                    style={{ fontSize: "7.5px", marginTop: "2px" }}
+                    style={{ fontSize: "10px", marginTop: "2px" }}
                   >
                     See the unseen
                   </span>
@@ -510,10 +510,7 @@ export default function MainNavbar({
                 type="button"
                 onClick={() => setIsSearchOpen(true)}
                 aria-label="Search platform (Cmd+K)"
-                className="flex items-center gap-2 rounded-lg transition-all duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-mint/50 group bg-surface-elevated/50 hover:bg-surface-elevated border border-border text-text-muted hover:text-text-secondary"
-                style={{
-                  padding: "5px 10px",
-                }}
+                className="flex items-center justify-center gap-2 rounded-lg min-h-[36px] min-w-[36px] md:min-h-[32px] md:min-w-0 px-2.5 py-1.5 transition-all duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-mint/50 group bg-surface-elevated/50 hover:bg-surface-elevated border border-border text-text-muted hover:text-text-secondary"
               >
                 <Search style={{ width: "13px", height: "13px", color: "rgba(159,213,178,0.7)" }} aria-hidden="true" />
                 <span className="hidden xl:inline" style={{ fontSize: "11.5px" }}>Search</span>
@@ -554,10 +551,10 @@ export default function MainNavbar({
                       style={{
                         top: "3px",
                         right: "3px",
-                        minWidth: "15px",
-                        height: "15px",
+                        minWidth: "16px",
+                        height: "16px",
                         padding: "0 3px",
-                        fontSize: "8.5px",
+                        fontSize: "10px",
                       }}
                       aria-hidden="true"
                     >
@@ -575,14 +572,11 @@ export default function MainNavbar({
                       : "Global Leaderboard"
                   }
                   title="Leaderboard"
-                  className={`flex items-center gap-1.5 rounded-lg transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/50 ${
+                  className={`flex items-center justify-center gap-1.5 rounded-lg min-h-[36px] min-w-[36px] md:min-h-[32px] md:min-w-0 px-2.5 py-1 transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/50 ${
                     leaderboardActive
                       ? "bg-amber-400/10 border border-amber-400/30"
                       : "bg-surface-elevated/40 hover:bg-amber-400/5 border border-border hover:border-amber-400/25"
                   }`}
-                  style={{
-                    padding: "4px 9px",
-                  }}
                 >
                   <Trophy
                     style={{ width: "13px", height: "13px", color: "rgba(251,191,36,0.8)" }}
@@ -739,7 +733,7 @@ export default function MainNavbar({
                             </div>
                             {!isBusinessMode && (
                               <span
-                                className="font-mono text-[8px] text-text-faint uppercase tracking-wider"
+                                className="font-mono text-[10px] text-text-faint uppercase tracking-wider"
                               >
                                 {normalizedRole}
                               </span>

@@ -1,6 +1,7 @@
 import { Link } from "react-router-dom";
 import { motion, useReducedMotion } from "framer-motion";
 import { Crown, Medal, Award, User } from "lucide-react";
+import OptimizedImage from "../../components/ui/OptimizedImage";
 
 export default function Podium({ topStudents = [], isCourseMode = false }) {
   const shouldReduceMotion = useReducedMotion();
@@ -96,7 +97,70 @@ export default function Podium({ topStudents = [], isCourseMode = false }) {
         };
 
     const Icon = config.icon;
-    const userUrl = student.username ? `/u/${encodeURIComponent(student.username)}` : "#";
+    const canViewProfile = Boolean(
+      student.username && student.isPublicProfileAvailable !== false
+    );
+    const userUrl = canViewProfile
+      ? `/u/${encodeURIComponent(student.username)}`
+      : null;
+
+    const identityContent = (
+      <>
+        {/* Avatar with relative crown / medal */}
+        <div className="relative mb-2">
+          <div
+            className={`absolute inset-0 rounded-full blur-md ${config.glow} group-hover:blur-lg transition-all`}
+          />
+          <div
+            className={`relative ${config.avatarSize} rounded-full overflow-hidden border-2 ${config.avatarBorder} bg-surface-elevated flex items-center justify-center shadow-lg ${canViewProfile ? "group-hover:scale-105" : ""} transition-transform duration-300`}
+          >
+            {student.avatar ? (
+              <OptimizedImage
+                src={student.avatar}
+                alt={student.name}
+                eager
+                containerClassName="w-full h-full"
+                className="w-full h-full object-cover"
+                fallback={<User className="w-8 h-8 text-text-muted" />}
+              />
+            ) : (
+              <User className="w-8 h-8 text-text-muted" />
+            )}
+          </div>
+
+          {/* Place medal badge */}
+          <div
+            className={`absolute -bottom-1 -right-1 flex items-center justify-center w-6 h-6 sm:w-7 sm:h-7 rounded-full ${config.badgeBg} font-black text-xs shadow-md`}
+          >
+            <Icon className="w-3.5 h-3.5" />
+          </div>
+
+          {/* YOU tag if student is logged in */}
+          {student.isYou && (
+            <span className="absolute -top-2 left-1/2 -translate-x-1/2 rounded-md bg-brand-yellow px-1.5 py-0.2 text-[10px] font-black uppercase tracking-wider text-brand-navy shadow-sm">
+              YOU
+            </span>
+          )}
+        </div>
+
+        {/* Student name & handle */}
+        <p className={`font-semibold text-text-primary text-xs sm:text-sm truncate max-w-[140px] ${canViewProfile ? "group-hover:text-brand-mint" : ""} transition-colors`}>
+          {student.name}
+        </p>
+        {student.username && (
+          <p className="text-[10px] text-text-muted font-mono truncate max-w-[130px]">
+            @{student.username}
+          </p>
+        )}
+
+        {/* XP */}
+        <p
+          className={`mt-1 font-heading font-black text-sm sm:text-base ${config.accentColor} font-mono tracking-tight`}
+        >
+          {points.toLocaleString()} <span className="text-[10px] font-bold text-text-muted uppercase">XP</span>
+        </p>
+      </>
+    );
 
     return (
       <motion.div
@@ -106,61 +170,18 @@ export default function Podium({ topStudents = [], isCourseMode = false }) {
         } flex-1 max-w-[220px]`}
       >
         {/* Student Avatar & Identity */}
-        <Link
-          to={userUrl}
-          className="group flex flex-col items-center text-center mb-3 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-mint rounded-2xl p-1 transition-transform"
-        >
-          {/* Avatar with relative crown / medal */}
-          <div className="relative mb-2">
-            <div
-              className={`absolute inset-0 rounded-full blur-md ${config.glow} group-hover:blur-lg transition-all`}
-            />
-            <div
-              className={`relative ${config.avatarSize} rounded-full overflow-hidden border-2 ${config.avatarBorder} bg-surface-elevated flex items-center justify-center shadow-lg group-hover:scale-105 transition-transform duration-300`}
-            >
-              {student.avatar ? (
-                <img
-                  src={student.avatar}
-                  alt={student.name}
-                  className="w-full h-full object-cover"
-                />
-              ) : (
-                <User className="w-8 h-8 text-text-muted" />
-              )}
-            </div>
-
-            {/* Place medal badge */}
-            <div
-              className={`absolute -bottom-1 -right-1 flex items-center justify-center w-6 h-6 sm:w-7 sm:h-7 rounded-full ${config.badgeBg} font-black text-xs shadow-md`}
-            >
-              <Icon className="w-3.5 h-3.5" />
-            </div>
-
-            {/* YOU tag if student is logged in */}
-            {student.isYou && (
-              <span className="absolute -top-2 left-1/2 -translate-x-1/2 rounded-md bg-brand-yellow px-1.5 py-0.2 text-[8px] font-black uppercase tracking-wider text-brand-navy shadow-sm">
-                YOU
-              </span>
-            )}
-          </div>
-
-          {/* Student name & handle */}
-          <p className="font-semibold text-text-primary text-xs sm:text-sm truncate max-w-[140px] group-hover:text-brand-mint transition-colors">
-            {student.name}
-          </p>
-          {student.username && (
-            <p className="text-[10px] text-text-muted font-mono truncate max-w-[130px]">
-              @{student.username}
-            </p>
-          )}
-
-          {/* XP */}
-          <p
-            className={`mt-1 font-heading font-black text-sm sm:text-base ${config.accentColor} font-mono tracking-tight`}
+        {canViewProfile ? (
+          <Link
+            to={userUrl}
+            className="group flex flex-col items-center text-center mb-3 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-mint rounded-2xl p-1 transition-transform"
           >
-            {points.toLocaleString()} <span className="text-[10px] font-bold text-text-muted uppercase">XP</span>
-          </p>
-        </Link>
+            {identityContent}
+          </Link>
+        ) : (
+          <div className="flex flex-col items-center text-center mb-3 rounded-2xl p-1">
+            {identityContent}
+          </div>
+        )}
 
         {/* Elevated Pedestal */}
         <div

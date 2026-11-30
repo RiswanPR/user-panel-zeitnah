@@ -116,11 +116,12 @@ export default function ProfileNav({ className = "" }) {
       />
 
       {/* Horizontally scrollable container on mobile, flex on desktop */}
-      <div
-        role="tablist"
-        aria-orientation="horizontal"
-        className="flex items-center gap-1 overflow-x-auto no-scrollbar py-0.5 px-0.5 scroll-smooth touch-pan-x overscroll-x-contain"
-      >
+      <div className="relative">
+        <div
+          role="tablist"
+          aria-orientation="horizontal"
+          className="flex items-center gap-1 overflow-x-auto no-scrollbar py-0.5 pl-0.5 pr-6 md:px-0.5 scroll-smooth touch-pan-x overscroll-x-contain"
+        >
         {PROFILE_TABS.map((tab) => {
           const active = isTabActive(tab);
           const Icon = tab.icon;
@@ -162,6 +163,11 @@ export default function ProfileNav({ className = "" }) {
             </Link>
           );
         })}
+        </div>
+        <div
+          className="pointer-events-none absolute right-0 top-0 bottom-0 w-8 bg-gradient-to-l from-surface via-surface/80 to-transparent md:hidden"
+          aria-hidden="true"
+        />
       </div>
     </nav>
   );

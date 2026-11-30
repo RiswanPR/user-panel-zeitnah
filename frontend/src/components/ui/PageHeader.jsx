@@ -53,7 +53,7 @@ export default function PageHeader({
 
         {/* Right: Actions / CTAs */}
         {actions && (
-          <div className="flex items-center flex-wrap gap-2.5 shrink-0 self-start md:self-end mt-1 md:mt-0">
+          <div className="w-full md:w-auto min-w-0 max-w-full flex items-center flex-wrap gap-2.5 md:shrink-0 self-start md:self-end mt-1 md:mt-0">
             {actions}
           </div>
         )}

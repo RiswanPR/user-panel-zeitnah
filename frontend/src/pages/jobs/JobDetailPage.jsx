@@ -3,7 +3,6 @@ import { useParams, Link, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   Briefcase,
-  Building2,
   CheckCircle2,
   MapPin,
   Clock,
@@ -28,6 +27,7 @@ import { opportunityService } from '../../services/opportunityService';
 import { useToast } from '../../components/ui/Toast';
 import { getErrorMessage } from '../../utils/errorMessage';
 import { toSafeExternalUrl } from '../../utils/courseUi';
+import BusinessLogo from '../../components/business/BusinessLogo';
 
 export default function JobDetailPage() {
   const { id } = useParams();
@@ -138,17 +138,11 @@ export default function JobDetailPage() {
       {/* ── Main Job Header ── */}
       <div className="p-8 rounded-3xl bg-surface-card border border-border shadow-2xl relative overflow-hidden">
         <div className="flex flex-col md:flex-row md:items-start justify-between gap-6 relative z-10">
-          <div className="flex items-start gap-5">
+          <div className="flex items-start gap-4 sm:gap-5">
             {/* Logo */}
-            <div className="w-16 h-16 rounded-2xl bg-surface-elevated border border-border flex items-center justify-center overflow-hidden shrink-0 shadow-lg">
-              {org.logo ? (
-                <img src={org.logo} alt={org.name} className="w-full h-full object-cover" />
-              ) : (
-                <Building2 className="w-8 h-8 text-brand-mint" />
-              )}
-            </div>
+            <BusinessLogo logo={org.logo} name={org.name} size="lg" className="w-16 h-16" />
 
-            <div className="space-y-1.5">
+            <div className="space-y-1.5 min-w-0">
               <h1 className="text-2xl sm:text-3xl font-heading font-extrabold text-text-primary tracking-tight">
                 {job.title}
               </h1>
@@ -175,23 +169,20 @@ export default function JobDetailPage() {
               </div>
 
               {/* Meta line */}
-              <div className="flex items-center gap-3 text-xs text-text-muted flex-wrap pt-1">
+              <div className="flex items-center gap-x-2.5 gap-y-1.5 text-xs text-text-muted flex-wrap pt-1">
                 {job.location && (
-                  <span className="flex items-center gap-1">
-                    <MapPin className="w-3.5 h-3.5 text-text-faint" />
-                    <span>{job.location}</span>
+                  <span className="inline-flex items-center gap-1">
+                    <MapPin className="w-3.5 h-3.5 text-text-faint shrink-0" />
+                    <span>{String(job.location).replace(/\s*,\s*/g, ', ')}</span>
                   </span>
                 )}
-                <span>•</span>
                 <span className="px-2 py-0.5 rounded-md bg-surface-elevated border border-border text-text-secondary font-semibold">
                   {job.workMode || 'On-site'}
                 </span>
-                <span>•</span>
                 <span className="px-2 py-0.5 rounded-md bg-surface-elevated border border-border text-text-secondary font-semibold">
                   {job.jobType || 'Full-time'}
                 </span>
-                <span>•</span>
-                <span>
+                <span className="inline-flex items-center gap-1">
                   {job.minYearsExperience}–{job.maxYearsExperience} yrs experience
                 </span>
               </div>
@@ -452,13 +443,7 @@ export default function JobDetailPage() {
             </h3>
 
             <div className="flex items-center gap-3">
-              <div className="w-12 h-12 rounded-2xl bg-surface-elevated border border-border flex items-center justify-center overflow-hidden shrink-0">
-                {org.logo ? (
-                  <img src={org.logo} alt={org.name} className="w-full h-full object-cover" />
-                ) : (
-                  <Building2 className="w-6 h-6 text-brand-mint" />
-                )}
-              </div>
+              <BusinessLogo logo={org.logo} name={org.name} size="md" className="w-12 h-12" />
               <div>
                 <h4 className="font-bold text-sm text-text-primary">{org.name}</h4>
                 <span className="text-xs text-text-muted">{org.industry}</span>

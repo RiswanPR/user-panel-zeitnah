@@ -299,49 +299,55 @@ export default function LessonTabs({
   return (
     <div className="w-full space-y-4">
       {/* ── Tab Navigation Header ── */}
-      <div
-        role="tablist"
-        aria-label="Lesson workspace sections"
-        className="flex items-center gap-0.5 sm:gap-2 border-b border-border pb-px overflow-x-auto no-scrollbar max-w-full"
-      >
-        {tabs.map((tab) => {
-          const isActive = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              role="tab"
-              aria-selected={isActive}
-              aria-controls={`panel-${tab.id}`}
-              id={`tab-${tab.id}`}
-              onClick={() => setActiveTab(tab.id)}
-              className={`relative px-2.5 sm:px-4 py-2.5 sm:py-3 text-xs sm:text-sm font-semibold transition-all whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1.5 sm:gap-2 ${
-                isActive
-                  ? 'text-text-primary'
-                  : 'text-text-muted hover:text-text-primary'
-              }`}
-            >
-              <span>{tab.label}</span>
-              {typeof tab.count === 'number' && (
-                <span
-                  className={`text-[10px] font-mono px-1.5 py-0.5 rounded-full ${
-                    isActive
-                      ? 'bg-brand-mint/20 text-brand-mint border border-brand-mint/30'
-                      : 'bg-surface-elevated text-text-muted'
-                  }`}
-                >
-                  {tab.count}
-                </span>
-              )}
-              {isActive && (
-                <motion.div
-                  layoutId="activeLessonTab"
-                  className="absolute bottom-0 left-0 right-0 h-0.5 bg-brand-mint"
-                  transition={{ type: 'spring', stiffness: 500, damping: 35 }}
-                />
-              )}
-            </button>
-          );
-        })}
+      <div className="relative">
+        <div
+          role="tablist"
+          aria-label="Lesson workspace sections"
+          className="flex items-center gap-0.5 sm:gap-2 border-b border-border pb-px overflow-x-auto no-scrollbar max-w-full pr-8 sm:pr-0"
+        >
+          {tabs.map((tab) => {
+            const isActive = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                role="tab"
+                aria-selected={isActive}
+                aria-controls={`panel-${tab.id}`}
+                id={`tab-${tab.id}`}
+                onClick={() => setActiveTab(tab.id)}
+                className={`relative px-2.5 sm:px-4 py-2.5 sm:py-3 min-h-[44px] text-xs sm:text-sm font-semibold transition-all whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1.5 sm:gap-2 ${
+                  isActive
+                    ? 'text-text-primary'
+                    : 'text-text-muted hover:text-text-primary'
+                }`}
+              >
+                <span>{tab.label}</span>
+                {typeof tab.count === 'number' && (
+                  <span
+                    className={`text-[10px] font-mono px-1.5 py-0.5 rounded-full ${
+                      isActive
+                        ? 'bg-brand-mint/20 text-brand-mint border border-brand-mint/30'
+                        : 'bg-surface-elevated text-text-muted'
+                    }`}
+                  >
+                    {tab.count}
+                  </span>
+                )}
+                {isActive && (
+                  <motion.div
+                    layoutId="activeLessonTab"
+                    className="absolute bottom-0 left-0 right-0 h-0.5 bg-brand-mint"
+                    transition={{ type: 'spring', stiffness: 500, damping: 35 }}
+                  />
+                )}
+              </button>
+            );
+          })}
+        </div>
+        <div
+          className="pointer-events-none absolute right-0 top-0 bottom-0 w-8 bg-gradient-to-l from-bg-base via-bg-base/80 to-transparent sm:hidden"
+          aria-hidden="true"
+        />
       </div>
 
       {/* ── Tab Panels ── */}

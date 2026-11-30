@@ -638,12 +638,18 @@ function VerifyOtp() {
                   </div>
 
                   {/* OTP area */}
-                  <div className="mt-8 w-full max-w-[470px]">
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      handleVerifyOtp();
+                    }}
+                    className="mt-8 w-full max-w-[470px]"
+                  >
                     <div className="mb-3 flex items-center justify-between px-1">
-                      <span className="text-[8px] font-black uppercase tracking-[0.2em] text-white/22">
+                      <span className="text-[10px] font-black uppercase tracking-[0.2em] text-white/22">
                         6-digit security code
                       </span>
-                      <span className="text-[8px] font-bold tracking-[0.16em] text-white/22">
+                      <span className="text-[10px] font-bold tracking-[0.16em] text-white/22">
                         {completedCount}/6
                       </span>
                     </div>
@@ -754,13 +760,11 @@ function VerifyOtp() {
                         <p>{success}</p>
                       </div>
                     )}
-                  </div>
 
                   {/* Verify CTA */}
-                  <div className="mt-6 w-full max-w-[470px]">
+                  <div className="mt-6 w-full">
                     <button
-                      type="button"
-                      onClick={handleVerifyOtp}
+                      type="submit"
                       disabled={loading || otpString.length < 6}
                       className="group relative h-[60px] w-full overflow-hidden rounded-[18px] border border-[#f6ed4a]/25 bg-[#f6ed4a] text-[#07111a] shadow-[0_18px_50px_rgba(246,237,74,0.12)] transition-all duration-500 hover:-translate-y-0.5 hover:shadow-[0_25px_65px_rgba(246,237,74,0.2)] active:translate-y-0 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:translate-y-0"
                     >
@@ -813,6 +817,7 @@ function VerifyOtp() {
                       </span>
                     </button>
                   </div>
+                  </form>
 
                   {/* Resend */}
                   <div className="mt-6 flex w-full max-w-[470px] items-center justify-between rounded-[15px] border border-white/[0.055] bg-white/[0.018] px-4 py-3">

@@ -1141,32 +1141,44 @@ export const VideoPlayer = ({ src, refreshUrl, watermarkData, onProgress, onEnde
 
               {/* Controls Row */}
               <div className="flex items-center justify-between text-white">
-                <div className="flex items-center gap-2 sm:gap-3">
+                <div className="flex items-center gap-1 sm:gap-2">
                   {/* Skip backward 10s */}
                   <button
                     onClick={() => skipBy(-10)}
-                    className="hover:text-brand-mint transition-colors p-1 hidden sm:block"
+                    className="hover:text-brand-mint transition-colors min-h-[36px] min-w-[36px] p-1.5 hidden sm:flex items-center justify-center"
                     title="Rewind 10s"
+                    aria-label="Rewind 10 seconds"
                   >
                     <SkipBack className="w-4 h-4 sm:w-5 sm:h-5" />
                   </button>
 
-                  <button onClick={togglePlay} className="hover:text-brand-mint transition-colors p-1" title={playing ? "Pause" : "Play"}>
+                  <button
+                    onClick={togglePlay}
+                    className="hover:text-brand-mint transition-colors min-h-[36px] min-w-[36px] p-1.5 flex items-center justify-center"
+                    title={playing ? "Pause" : "Play"}
+                    aria-label={playing ? "Pause" : "Play"}
+                  >
                     {playing ? <Pause className="w-5 h-5 sm:w-6 sm:h-6 fill-current" /> : <Play className="w-5 h-5 sm:w-6 sm:h-6 fill-current" />}
                   </button>
 
                   {/* Skip forward 10s */}
                   <button
                     onClick={() => skipBy(10)}
-                    className="hover:text-brand-mint transition-colors p-1 hidden sm:block"
+                    className="hover:text-brand-mint transition-colors min-h-[36px] min-w-[36px] p-1.5 hidden sm:flex items-center justify-center"
                     title="Forward 10s"
+                    aria-label="Forward 10 seconds"
                   >
                     <SkipForward className="w-4 h-4 sm:w-5 sm:h-5" />
                   </button>
                   
                   {showVolumeControl && (
-                    <div className="flex items-center gap-2 group/volume">
-                      <button onClick={toggleMute} className="hover:text-brand-mint transition-colors" title={muted ? "Unmute" : "Mute"}>
+                    <div className="flex items-center gap-1.5 group/volume">
+                      <button
+                        onClick={toggleMute}
+                        className="hover:text-brand-mint transition-colors min-h-[36px] min-w-[36px] p-1.5 flex items-center justify-center"
+                        title={muted ? "Unmute" : "Mute"}
+                        aria-label={muted ? "Unmute" : "Mute"}
+                      >
                         {muted || volume === 0 ? <VolumeX className="w-5 h-5" /> : <Volume2 className="w-5 h-5" />}
                       </button>
                       <input
@@ -1193,12 +1205,13 @@ export const VideoPlayer = ({ src, refreshUrl, watermarkData, onProgress, onEnde
                   </span>
                 </div>
 
-                <div className="flex items-center gap-3 sm:gap-4">
+                <div className="flex items-center gap-1.5 sm:gap-3">
                   <div className="relative">
                     <button 
                       onClick={() => setShowSettings(!showSettings)}
-                      className={`hover:text-brand-mint transition-colors ${showSettings ? 'text-brand-mint' : ''}`}
+                      className={`hover:text-brand-mint transition-colors min-h-[36px] min-w-[36px] p-1.5 flex items-center justify-center ${showSettings ? 'text-brand-mint' : ''}`}
                       title="Playback Speed"
+                      aria-label="Playback Speed"
                     >
                       <Settings className="w-5 h-5" />
                     </button>
@@ -1230,7 +1243,12 @@ export const VideoPlayer = ({ src, refreshUrl, watermarkData, onProgress, onEnde
                     </AnimatePresence>
                   </div>
                   
-                  <button onClick={toggleFullscreen} className="hover:text-brand-mint transition-colors" title={isFullscreen ? "Exit Fullscreen" : "Fullscreen"}>
+                  <button
+                    onClick={toggleFullscreen}
+                    className="hover:text-brand-mint transition-colors min-h-[36px] min-w-[36px] p-1.5 flex items-center justify-center"
+                    title={isFullscreen ? "Exit Fullscreen" : "Fullscreen"}
+                    aria-label={isFullscreen ? "Exit Fullscreen" : "Fullscreen"}
+                  >
                     {isFullscreen ? <Minimize className="w-5 h-5" /> : <Maximize className="w-5 h-5" />}
                   </button>
                 </div>

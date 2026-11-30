@@ -20,6 +20,7 @@ import {
 } from './schemas/employer-opportunity.schema';
 import { User, UserSchema } from '../auth/schemas/user.schema';
 import { AuditLogsModule } from '../audit-logs/audit-logs.module';
+import { AwsModule } from '../../common/aws/aws.module';
 import { MatchingModule } from '../matching/matching.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { ModerationModule } from '../moderation/moderation.module';
@@ -29,6 +30,7 @@ import { OpportunitiesController } from './opportunities.controller';
 @Module({
   imports: [
     AuditLogsModule,
+    AwsModule,
     forwardRef(() => MatchingModule),
     forwardRef(() => NotificationsModule),
     forwardRef(() => ModerationModule),

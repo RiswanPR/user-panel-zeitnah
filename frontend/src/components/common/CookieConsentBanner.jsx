@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import { Cookie, ShieldCheck, Check, Settings, X, ChevronRight, Lock } from "lucide-react";
 import { useOptionalOnboarding } from "../../context/OnboardingContext";
@@ -9,6 +9,17 @@ const CONSENT_KEY = "zeitnah_cookie_consent";
 export default function CookieConsentBanner() {
   const onboarding = useOptionalOnboarding();
   const isOnboardingOpen = Boolean(onboarding?.isOpen);
+  const location = useLocation();
+  const pathname = location?.pathname || "";
+  const isMessagesActiveConversation =
+    pathname.startsWith("/messages") &&
+    (new URLSearchParams(location?.search || "").has("c") ||
+      pathname.replace(/\/+$/, "").length > "/messages".length);
+  const isReelsActive = pathname.startsWith("/community/reels");
+  const isClassroomActive =
+    pathname.startsWith("/courses/class/") || pathname.startsWith("/course/");
+  const hasMobileBottomNav =
+    !isMessagesActiveConversation && !isReelsActive && !isClassroomActive;
   const [isVisible, setIsVisible] = useState(false);
   const [showPreferencesModal, setShowPreferencesModal] = useState(false);
   const [preferences, setPreferences] = useState({
@@ -66,6 +77,7 @@ export default function CookieConsentBanner() {
   };
 
   if (isOnboardingOpen || (!isVisible && !showPreferencesModal)) return null;
+  if (isReelsActive) return null;
 
   return (
     <>
@@ -77,7 +89,11 @@ export default function CookieConsentBanner() {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 50, scale: 0.95 }}
             transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
-            className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))] md:bottom-4 left-3 right-3 md:left-6 md:right-auto md:max-w-xl z-40 md:z-50 pointer-events-auto"
+            className={`fixed ${
+              hasMobileBottomNav
+                ? "bottom-[calc(5.25rem+env(safe-area-inset-bottom,0px))]"
+                : "bottom-[calc(1rem+env(safe-area-inset-bottom,0px))]"
+            } md:bottom-4 left-3 right-3 md:left-6 md:right-auto md:max-w-xl z-50 pointer-events-auto`}
           >
             <div className="relative overflow-hidden rounded-2xl border border-border bg-surface-card/95 backdrop-blur-xl p-3.5 sm:p-5 shadow-2xl shadow-black/40">
               {/* Gradient border accent */}

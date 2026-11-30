@@ -54,6 +54,7 @@ import { AuditLogsService } from '../audit-logs/audit-logs.service';
 import { MatchingService } from '../matching/matching.service';
 import { isPlatformAdmin } from '../../common/utils/role-normalization.util';
 import { assertOptionalSafeHttpUrl } from '../../common/utils/url-validation.util';
+import { SignedUrlService } from '../../common/aws/signed-url.service';
 import {
   CreateOpportunityDto,
   UpdateOpportunityDto,
@@ -104,7 +105,28 @@ export class OpportunitiesService {
     @Optional()
     @Inject(forwardRef(() => ModerationService))
     private readonly moderationService?: ModerationService,
+    @Optional()
+    private readonly signedUrlService?: SignedUrlService,
   ) {}
+
+  private async signMediaImage(value?: string | null): Promise<string | undefined> {
+    if (!value) return value ?? undefined;
+    if (!this.signedUrlService) return value;
+    const trimmed = value.trim();
+    if (!trimmed) return undefined;
+    if (!trimmed.includes('.amazonaws.com') && /^https?:\/\//i.test(trimmed)) {
+      return trimmed;
+    }
+    const cleanUrl = trimmed.split('?')[0];
+    try {
+      return await this.signedUrlService.generateSignedImageUrl(
+        cleanUrl,
+        86400 * 7,
+      );
+    } catch {
+      return trimmed;
+    }
+  }
 
   /**
    * Deterministic validation before publishing an infrastructure job
@@ -278,62 +300,64 @@ export class OpportunitiesService {
       savedJobIds = new Set(savedDocs.map((s) => String(s.opportunityId)));
     }
 
-    const data = docs.map((opp: any) => ({
-      id: opp._id,
-      title: opp.title,
-      type: opp.type || OpportunityType.JOB,
-      jobType: opp.jobType || opp.employmentType || 'Full-time',
-      employmentType: opp.employmentType || opp.jobType || 'Full-time',
-      discipline: opp.discipline || '',
-      specialization: opp.specialization || '',
-      infrastructureSector: opp.infrastructureSector || '',
-      minYearsExperience: opp.minYearsExperience ?? 0,
-      maxYearsExperience: opp.maxYearsExperience ?? 0,
-      requiredSkills: opp.requiredSkills?.length
-        ? opp.requiredSkills
-        : opp.skills || [],
-      preferredSkills: opp.preferredSkills || [],
-      requiredSoftware: opp.requiredSoftware || [],
-      preferredSoftware: opp.preferredSoftware || [],
-      requiredEducation: opp.requiredEducation || '',
-      preferredEducation: opp.preferredEducation || '',
-      requiredCertifications: opp.requiredCertifications || [],
-      preferredCertifications: opp.preferredCertifications || [],
-      description: opp.description || '',
-      responsibilities: opp.responsibilities || '',
-      requirements: opp.requirements || '',
-      benefits: opp.benefits || '',
-      salaryMin: opp.salaryMin,
-      salaryMax: opp.salaryMax,
-      currency: opp.currency || 'INR',
-      applicationDeadline: opp.applicationDeadline,
-      skills: opp.skills || opp.requiredSkills || [],
-      location: opp.location,
-      workMode: opp.workMode,
-      experienceLevel: opp.experienceLevel,
-      status: opp.status,
-      publishedAt: opp.publishedAt,
-      expiresAt: opp.expiresAt,
-      isSaved: savedJobIds.has(String(opp._id)),
-      organization: opp.organizationId
-        ? {
-            id: opp.organizationId._id,
-            name: opp.organizationId.name,
-            slug: opp.organizationId.slug,
-            logo: opp.organizationId.logo,
-            type: opp.organizationId.type,
-            industry: opp.organizationId.industry,
-            infrastructureSpecializations:
-              opp.organizationId.infrastructureSpecializations || [],
-            location: opp.organizationId.location,
-            status: opp.organizationId.status,
-            isVerified:
-              opp.organizationId.status === BusinessStatus.APPROVED ||
-              opp.organizationId.verificationStatus ===
-                OrganizationVerificationStatus.VERIFIED,
-          }
-        : null,
-    }));
+    const data = await Promise.all(
+      docs.map(async (opp: any) => ({
+        id: opp._id,
+        title: opp.title,
+        type: opp.type || OpportunityType.JOB,
+        jobType: opp.jobType || opp.employmentType || 'Full-time',
+        employmentType: opp.employmentType || opp.jobType || 'Full-time',
+        discipline: opp.discipline || '',
+        specialization: opp.specialization || '',
+        infrastructureSector: opp.infrastructureSector || '',
+        minYearsExperience: opp.minYearsExperience ?? 0,
+        maxYearsExperience: opp.maxYearsExperience ?? 0,
+        requiredSkills: opp.requiredSkills?.length
+          ? opp.requiredSkills
+          : opp.skills || [],
+        preferredSkills: opp.preferredSkills || [],
+        requiredSoftware: opp.requiredSoftware || [],
+        preferredSoftware: opp.preferredSoftware || [],
+        requiredEducation: opp.requiredEducation || '',
+        preferredEducation: opp.preferredEducation || '',
+        requiredCertifications: opp.requiredCertifications || [],
+        preferredCertifications: opp.preferredCertifications || [],
+        description: opp.description || '',
+        responsibilities: opp.responsibilities || '',
+        requirements: opp.requirements || '',
+        benefits: opp.benefits || '',
+        salaryMin: opp.salaryMin,
+        salaryMax: opp.salaryMax,
+        currency: opp.currency || 'INR',
+        applicationDeadline: opp.applicationDeadline,
+        skills: opp.skills || opp.requiredSkills || [],
+        location: opp.location,
+        workMode: opp.workMode,
+        experienceLevel: opp.experienceLevel,
+        status: opp.status,
+        publishedAt: opp.publishedAt,
+        expiresAt: opp.expiresAt,
+        isSaved: savedJobIds.has(String(opp._id)),
+        organization: opp.organizationId
+          ? {
+              id: opp.organizationId._id,
+              name: opp.organizationId.name,
+              slug: opp.organizationId.slug,
+              logo: await this.signMediaImage(opp.organizationId.logo),
+              type: opp.organizationId.type,
+              industry: opp.organizationId.industry,
+              infrastructureSpecializations:
+                opp.organizationId.infrastructureSpecializations || [],
+              location: opp.organizationId.location,
+              status: opp.organizationId.status,
+              isVerified:
+                opp.organizationId.status === BusinessStatus.APPROVED ||
+                opp.organizationId.verificationStatus ===
+                  OrganizationVerificationStatus.VERIFIED,
+            }
+          : null,
+      })),
+    );
 
     return {
       data,
@@ -485,6 +509,7 @@ export class OpportunitiesService {
       organization: opp.organizationId
         ? {
             ...opp.organizationId,
+            logo: await this.signMediaImage(opp.organizationId.logo),
             isVerified:
               opp.organizationId.status === BusinessStatus.APPROVED ||
               opp.organizationId.verificationStatus ===
@@ -1132,38 +1157,41 @@ export class OpportunitiesService {
       })
       .lean();
 
-    return savedDocs
-      .filter((s: any) => s.opportunityId)
-      .map((s: any) => {
-        const opp = s.opportunityId;
-        return {
-          id: opp._id,
-          savedAt: s.createdAt,
-          isSaved: true,
-          title: opp.title,
-          jobType: opp.jobType || opp.employmentType || 'Full-time',
-          discipline: opp.discipline,
-          infrastructureSector: opp.infrastructureSector,
-          location: opp.location,
-          workMode: opp.workMode,
-          salaryMin: opp.salaryMin,
-          salaryMax: opp.salaryMax,
-          currency: opp.currency || 'INR',
-          minYearsExperience: opp.minYearsExperience,
-          maxYearsExperience: opp.maxYearsExperience,
-          status: opp.status,
-          publishedAt: opp.publishedAt,
-          organization: opp.organizationId
-            ? {
-                ...opp.organizationId,
-                isVerified:
-                  opp.organizationId.status === BusinessStatus.APPROVED ||
-                  opp.organizationId.verificationStatus ===
-                    OrganizationVerificationStatus.VERIFIED,
-              }
-            : null,
-        };
-      });
+    return Promise.all(
+      savedDocs
+        .filter((s: any) => s.opportunityId)
+        .map(async (s: any) => {
+          const opp = s.opportunityId;
+          return {
+            id: opp._id,
+            savedAt: s.createdAt,
+            isSaved: true,
+            title: opp.title,
+            jobType: opp.jobType || opp.employmentType || 'Full-time',
+            discipline: opp.discipline,
+            infrastructureSector: opp.infrastructureSector,
+            location: opp.location,
+            workMode: opp.workMode,
+            salaryMin: opp.salaryMin,
+            salaryMax: opp.salaryMax,
+            currency: opp.currency || 'INR',
+            minYearsExperience: opp.minYearsExperience,
+            maxYearsExperience: opp.maxYearsExperience,
+            status: opp.status,
+            publishedAt: opp.publishedAt,
+            organization: opp.organizationId
+              ? {
+                  ...opp.organizationId,
+                  logo: await this.signMediaImage(opp.organizationId.logo),
+                  isVerified:
+                    opp.organizationId.status === BusinessStatus.APPROVED ||
+                    opp.organizationId.verificationStatus ===
+                      OrganizationVerificationStatus.VERIFIED,
+                }
+              : null,
+          };
+        }),
+    );
   }
 
   /**
@@ -1299,37 +1327,39 @@ export class OpportunitiesService {
       })
       .lean();
 
-    return apps.map((app: any) => ({
-      id: app._id,
-      status: app.status,
-      appliedAt: app.appliedAt,
-      withdrawnAt: app.withdrawnAt,
-      coverNote: app.coverNote,
-      resumeUrl: app.resumeUrl,
-      job: app.jobId
-        ? {
-            id: app.jobId._id,
-            title: app.jobId.title,
-            location: app.jobId.location,
-            workMode: app.jobId.workMode,
-            jobType: app.jobId.jobType,
-            discipline: app.jobId.discipline,
-            status: app.jobId.status,
-          }
-        : null,
-      business: app.businessId
-        ? {
-            id: app.businessId._id,
-            name: app.businessId.name,
-            slug: app.businessId.slug,
-            logo: app.businessId.logo,
-            isVerified:
-              app.businessId.status === BusinessStatus.APPROVED ||
-              app.businessId.verificationStatus ===
-                OrganizationVerificationStatus.VERIFIED,
-          }
-        : null,
-    }));
+    return Promise.all(
+      apps.map(async (app: any) => ({
+        id: app._id,
+        status: app.status,
+        appliedAt: app.appliedAt,
+        withdrawnAt: app.withdrawnAt,
+        coverNote: app.coverNote,
+        resumeUrl: app.resumeUrl,
+        job: app.jobId
+          ? {
+              id: app.jobId._id,
+              title: app.jobId.title,
+              location: app.jobId.location,
+              workMode: app.jobId.workMode,
+              jobType: app.jobId.jobType,
+              discipline: app.jobId.discipline,
+              status: app.jobId.status,
+            }
+          : null,
+        business: app.businessId
+          ? {
+              id: app.businessId._id,
+              name: app.businessId.name,
+              slug: app.businessId.slug,
+              logo: await this.signMediaImage(app.businessId.logo),
+              isVerified:
+                app.businessId.status === BusinessStatus.APPROVED ||
+                app.businessId.verificationStatus ===
+                  OrganizationVerificationStatus.VERIFIED,
+            }
+          : null,
+      })),
+    );
   }
 
   /**
@@ -1676,27 +1706,47 @@ export class OpportunitiesService {
 
     // Check expiration if job is closed or deadline passed
     const now = new Date();
-    const processedItems = items.map((item: any) => {
-      const job = item.jobId;
-      const isJobClosed =
-        job &&
-        (job.status === OpportunityStatus.CLOSED ||
-          job.status === OpportunityStatus.ARCHIVED ||
-          (job.applicationDeadline && new Date(job.applicationDeadline) < now));
+    const processedItems = await Promise.all(
+      items.map(async (item: any) => {
+        const signedBusiness = item.businessId?.logo
+          ? {
+              ...item.businessId,
+              logo: await this.signMediaImage(item.businessId.logo),
+            }
+          : item.businessId;
+        const signedRecruiter = item.recruiterUserId?.avatar
+          ? {
+              ...item.recruiterUserId,
+              avatar: await this.signMediaImage(item.recruiterUserId.avatar),
+            }
+          : item.recruiterUserId;
+        const job = item.jobId;
+        const isJobClosed =
+          job &&
+          (job.status === OpportunityStatus.CLOSED ||
+            job.status === OpportunityStatus.ARCHIVED ||
+            (job.applicationDeadline && new Date(job.applicationDeadline) < now));
 
-      if (
-        isJobClosed &&
-        (item.status === OpportunityInboxStatus.SENT ||
-          item.status === OpportunityInboxStatus.VIEWED)
-      ) {
+        if (
+          isJobClosed &&
+          (item.status === OpportunityInboxStatus.SENT ||
+            item.status === OpportunityInboxStatus.VIEWED)
+        ) {
+          return {
+            ...item,
+            businessId: signedBusiness,
+            recruiterUserId: signedRecruiter,
+            status: OpportunityInboxStatus.EXPIRED,
+            isExpired: true,
+          };
+        }
         return {
           ...item,
-          status: OpportunityInboxStatus.EXPIRED,
-          isExpired: true,
+          businessId: signedBusiness,
+          recruiterUserId: signedRecruiter,
         };
-      }
-      return item;
-    });
+      }),
+    );
 
     return {
       items: processedItems,

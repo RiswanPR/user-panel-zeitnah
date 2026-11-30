@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { AuthContext } from "../../context/AuthContext";
 import leaderboardService from "../../services/leaderboardService";
+import OptimizedImage from "../ui/OptimizedImage";
 
 /**
  * Skeleton loader for the LeaderboardPreview section.
@@ -176,117 +177,148 @@ export default function LeaderboardPreview() {
             </div>
           ) : (
             <div className="flex items-end justify-center gap-2 sm:gap-4 max-w-md mx-auto w-full pt-2">
-              {/* #2 Place */}
-              {second && (
-                <div className="flex-1 flex flex-col items-center max-w-[110px] sm:max-w-[120px]">
-                  <Link
-                    to={second.username ? `/u/${encodeURIComponent(second.username)}` : "#"}
-                    className="group flex flex-col items-center text-center mb-2 cursor-pointer focus:outline-none rounded-xl"
-                  >
-                    <div className="relative mb-1.5">
-                      <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-full overflow-hidden border-2 border-slate-300/40 bg-surface-elevated flex items-center justify-center shadow-md group-hover:scale-105 transition-transform">
-                        {second.avatar ? (
-                          <img src={second.avatar} alt={second.name} className="w-full h-full object-cover" />
-                        ) : (
-                          <User className="w-6 h-6 text-text-muted" />
-                        )}
-                      </div>
-                      <div className="absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-slate-300 text-brand-navy flex items-center justify-center text-[10px] font-bold shadow-sm">
-                        <Medal className="w-3 h-3" />
-                      </div>
-                      {second.isYou && (
-                        <span className="absolute -top-1.5 left-1/2 -translate-x-1/2 rounded bg-brand-yellow px-1 py-0.2 text-[7px] font-black uppercase text-brand-navy">
-                          YOU
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-[11px] font-semibold text-text-primary truncate max-w-[90px] group-hover:text-brand-mint transition-colors">
-                      {second.name}
-                    </p>
-                    <p className="text-[10px] font-mono font-bold text-slate-500 dark:text-slate-300">
-                      {(second.points || 0).toLocaleString()} <span className="text-[8px] text-text-muted">XP</span>
-                    </p>
-                  </Link>
-                  <div className="w-full h-20 sm:h-24 rounded-t-xl border-t border-x border-slate-300/30 bg-surface-elevated/40 flex flex-col items-center pt-2 shadow-inner">
-                    <span className="text-lg font-black font-mono text-slate-500 dark:text-slate-300">#2</span>
-                  </div>
-                </div>
-              )}
+              {[
+                { student: second, place: 2 },
+                { student: first, place: 1 },
+                { student: third, place: 3 },
+              ].map(({ student, place }) => {
+                if (!student) return null;
+                const isFirst = place === 1;
+                const isSecond = place === 2;
+                const canLink = Boolean(
+                  student.username && student.isPublicProfileAvailable !== false
+                );
+                const wrapperProps = canLink
+                  ? { to: `/u/${encodeURIComponent(student.username)}` }
+                  : {};
+                const IdentityWrapper = canLink ? Link : "div";
 
-              {/* #1 Place (Center, Elevated) */}
-              {first && (
-                <div className="flex-1 flex flex-col items-center max-w-[120px] sm:max-w-[140px] -mt-3 sm:-mt-5 z-10">
-                  <Link
-                    to={first.username ? `/u/${encodeURIComponent(first.username)}` : "#"}
-                    className="group flex flex-col items-center text-center mb-2 cursor-pointer focus:outline-none rounded-xl"
+                return (
+                  <div
+                    key={student.id || place}
+                    className={`flex-1 flex flex-col items-center ${
+                      isFirst
+                        ? "max-w-[120px] sm:max-w-[140px] -mt-3 sm:-mt-5 z-10"
+                        : "max-w-[110px] sm:max-w-[120px]"
+                    }`}
                   >
-                    <div className="relative mb-1.5">
-                      <div className="absolute inset-0 rounded-full bg-brand-yellow/15 blur-md group-hover:blur-lg transition-all" />
-                      <div className="relative w-16 h-16 sm:w-18 sm:h-18 rounded-full overflow-hidden border-2 border-brand-yellow/50 bg-surface-elevated flex items-center justify-center shadow-lg group-hover:scale-105 transition-transform">
-                        {first.avatar ? (
-                          <img src={first.avatar} alt={first.name} className="w-full h-full object-cover" />
-                        ) : (
-                          <User className="w-8 h-8 text-text-muted" />
+                    <IdentityWrapper
+                      {...wrapperProps}
+                      className={`group flex flex-col items-center text-center mb-2 rounded-xl focus:outline-none ${
+                        canLink ? "cursor-pointer" : ""
+                      }`}
+                    >
+                      <div className="relative mb-1.5">
+                        {isFirst && (
+                          <div className="absolute inset-0 rounded-full bg-brand-yellow/15 blur-md group-hover:blur-lg transition-all" />
+                        )}
+                        <div
+                          className={`relative rounded-full overflow-hidden border-2 bg-surface-elevated flex items-center justify-center ${
+                            canLink ? "group-hover:scale-105" : ""
+                          } transition-transform ${
+                            isFirst
+                              ? "w-16 h-16 sm:w-18 sm:h-18 border-brand-yellow/50 shadow-lg"
+                              : isSecond
+                              ? "w-12 h-12 sm:w-14 sm:h-14 border-slate-300/40 shadow-md"
+                              : "w-12 h-12 sm:w-14 sm:h-14 border-amber-600/40 shadow-md"
+                          }`}
+                        >
+                          {student.avatar ? (
+                            <OptimizedImage
+                              src={student.avatar}
+                              alt={student.name}
+                              eager
+                              containerClassName="w-full h-full"
+                              className="w-full h-full object-cover"
+                              fallback={
+                                <User
+                                  className={`${
+                                    isFirst ? "w-8 h-8" : "w-6 h-6"
+                                  } text-text-muted`}
+                                />
+                              }
+                            />
+                          ) : (
+                            <User
+                              className={`${
+                                isFirst ? "w-8 h-8" : "w-6 h-6"
+                              } text-text-muted`}
+                            />
+                          )}
+                        </div>
+                        <div
+                          className={`absolute -bottom-1 -right-1 rounded-full flex items-center justify-center font-bold ${
+                            isFirst
+                              ? "w-6 h-6 bg-brand-yellow text-brand-navy text-xs font-black shadow-md"
+                              : isSecond
+                              ? "w-5 h-5 bg-slate-300 text-brand-navy text-[10px] shadow-sm"
+                              : "w-5 h-5 bg-amber-600 text-white text-[10px] shadow-sm"
+                          }`}
+                        >
+                          {isFirst ? (
+                            <Crown className="w-3.5 h-3.5" />
+                          ) : (
+                            <Medal className="w-3 h-3" />
+                          )}
+                        </div>
+                        {student.isYou && (
+                          <span
+                            className={`absolute left-1/2 -translate-x-1/2 rounded bg-brand-yellow px-1.5 py-0.2 text-[10px] font-black uppercase text-brand-navy ${
+                              isFirst ? "-top-2 shadow-sm" : "-top-1.5"
+                            }`}
+                          >
+                            YOU
+                          </span>
                         )}
                       </div>
-                      <div className="absolute -bottom-1 -right-1 w-6 h-6 rounded-full bg-brand-yellow text-brand-navy flex items-center justify-center text-xs font-black shadow-md">
-                        <Crown className="w-3.5 h-3.5" />
-                      </div>
-                      {first.isYou && (
-                        <span className="absolute -top-2 left-1/2 -translate-x-1/2 rounded bg-brand-yellow px-1.5 py-0.2 text-[8px] font-black uppercase text-brand-navy shadow-sm">
-                          YOU
-                        </span>
-                      )}
+                      <p
+                        className={`truncate ${
+                          canLink ? "group-hover:text-brand-mint" : ""
+                        } transition-colors ${
+                          isFirst
+                            ? "text-xs font-bold text-text-primary max-w-[105px]"
+                            : "text-[11px] font-semibold text-text-primary max-w-[90px]"
+                        }`}
+                      >
+                        {student.name}
+                      </p>
+                      <p
+                        className={`font-mono ${
+                          isFirst
+                            ? "text-[11px] font-black text-brand-yellow"
+                            : isSecond
+                            ? "text-[10px] font-bold text-slate-500 dark:text-slate-300"
+                            : "text-[10px] font-bold text-amber-500"
+                        }`}
+                      >
+                        {(student.points || 0).toLocaleString()}{" "}
+                        <span className="text-[10px] text-text-muted">XP</span>
+                      </p>
+                    </IdentityWrapper>
+                    <div
+                      className={`w-full rounded-t-xl border-t border-x flex flex-col items-center pt-2 shadow-inner ${
+                        isFirst
+                          ? "h-28 sm:h-32 border-brand-yellow/40 bg-brand-yellow/10"
+                          : isSecond
+                          ? "h-20 sm:h-24 border-slate-300/30 bg-surface-elevated/40"
+                          : "h-16 sm:h-20 border-amber-600/30 bg-surface-elevated/40"
+                      }`}
+                    >
+                      <span
+                        className={`font-black font-mono ${
+                          isFirst
+                            ? "text-2xl text-brand-yellow"
+                            : isSecond
+                            ? "text-lg text-slate-500 dark:text-slate-300"
+                            : "text-lg text-amber-500"
+                        }`}
+                      >
+                        #{place}
+                      </span>
                     </div>
-                    <p className="text-xs font-bold text-text-primary truncate max-w-[105px] group-hover:text-brand-mint transition-colors">
-                      {first.name}
-                    </p>
-                    <p className="text-[11px] font-mono font-black text-brand-yellow">
-                      {(first.points || 0).toLocaleString()} <span className="text-[8px] text-text-muted">XP</span>
-                    </p>
-                  </Link>
-                  <div className="w-full h-28 sm:h-32 rounded-t-xl border-t border-x border-brand-yellow/40 bg-brand-yellow/10 flex flex-col items-center pt-2 shadow-inner">
-                    <span className="text-2xl font-black font-mono text-brand-yellow">#1</span>
                   </div>
-                </div>
-              )}
-
-              {/* #3 Place */}
-              {third && (
-                <div className="flex-1 flex flex-col items-center max-w-[110px] sm:max-w-[120px]">
-                  <Link
-                    to={third.username ? `/u/${encodeURIComponent(third.username)}` : "#"}
-                    className="group flex flex-col items-center text-center mb-2 cursor-pointer focus:outline-none rounded-xl"
-                  >
-                    <div className="relative mb-1.5">
-                      <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-full overflow-hidden border-2 border-amber-600/40 bg-surface-elevated flex items-center justify-center shadow-md group-hover:scale-105 transition-transform">
-                        {third.avatar ? (
-                          <img src={third.avatar} alt={third.name} className="w-full h-full object-cover" />
-                        ) : (
-                          <User className="w-6 h-6 text-text-muted" />
-                        )}
-                      </div>
-                      <div className="absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-amber-600 text-white flex items-center justify-center text-[10px] font-bold shadow-sm">
-                        <Medal className="w-3 h-3" />
-                      </div>
-                      {third.isYou && (
-                        <span className="absolute -top-1.5 left-1/2 -translate-x-1/2 rounded bg-brand-yellow px-1 py-0.2 text-[7px] font-black uppercase text-brand-navy">
-                          YOU
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-[11px] font-semibold text-text-primary truncate max-w-[90px] group-hover:text-brand-mint transition-colors">
-                      {third.name}
-                    </p>
-                    <p className="text-[10px] font-mono font-bold text-amber-500">
-                      {(third.points || 0).toLocaleString()} <span className="text-[8px] text-text-muted">XP</span>
-                    </p>
-                  </Link>
-                  <div className="w-full h-16 sm:h-20 rounded-t-xl border-t border-x border-amber-600/30 bg-surface-elevated/40 flex flex-col items-center pt-2 shadow-inner">
-                    <span className="text-lg font-black font-mono text-amber-500">#3</span>
-                  </div>
-                </div>
-              )}
+                );
+              })}
             </div>
           )}
         </div>
@@ -302,11 +334,19 @@ export default function LeaderboardPreview() {
                 Next In Rank
               </span>
               <div className="space-y-1.5">
-                {previewRows.map((student) => (
-                  <Link
+                {previewRows.map((student) => {
+                  const canLink = Boolean(
+                    student.username && student.isPublicProfileAvailable !== false
+                  );
+                  const RowWrapper = canLink ? Link : "div";
+                  const rowProps = canLink
+                    ? { to: `/u/${encodeURIComponent(student.username)}` }
+                    : {};
+                  return (
+                  <RowWrapper
                     key={student.id}
-                    to={student.username ? `/u/${encodeURIComponent(student.username)}` : "#"}
-                    className={`flex items-center justify-between gap-3 p-2.5 rounded-xl border transition-colors cursor-pointer group ${
+                    {...rowProps}
+                    className={`flex items-center justify-between gap-3 p-2.5 rounded-xl border transition-colors ${canLink ? "cursor-pointer" : ""} group ${
                       student.isYou
                         ? "bg-brand-yellow/[0.05] border-brand-yellow/25 hover:bg-brand-yellow/[0.08]"
                         : "bg-surface-elevated/40 border-border hover:bg-surface-elevated/80 hover:border-border-accent"
@@ -318,18 +358,25 @@ export default function LeaderboardPreview() {
                       </span>
                       <div className="w-7 h-7 rounded-full overflow-hidden border border-border bg-surface-elevated flex items-center justify-center shrink-0">
                         {student.avatar ? (
-                          <img src={student.avatar} alt={student.name} className="w-full h-full object-cover" />
+                          <OptimizedImage
+                            src={student.avatar}
+                            alt={student.name}
+                            eager
+                            containerClassName="w-full h-full"
+                            className="w-full h-full object-cover"
+                            fallback={<User className="w-3.5 h-3.5 text-text-muted" />}
+                          />
                         ) : (
                           <User className="w-3.5 h-3.5 text-text-muted" />
                         )}
                       </div>
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5">
-                          <p className="text-xs font-semibold text-text-primary truncate max-w-[120px] group-hover:text-brand-mint transition-colors">
+                          <p className={`text-xs font-semibold text-text-primary truncate max-w-[120px] ${canLink ? "group-hover:text-brand-mint" : ""} transition-colors`}>
                             {student.name}
                           </p>
                           {student.isYou && (
-                            <span className="rounded bg-brand-yellow/15 border border-brand-yellow/30 px-1 py-0.2 text-[8px] font-black uppercase text-brand-yellow">
+                            <span className="rounded bg-brand-yellow/15 border border-brand-yellow/30 px-1 py-0.2 text-[10px] font-black uppercase text-brand-yellow">
                               YOU
                             </span>
                           )}
@@ -346,10 +393,11 @@ export default function LeaderboardPreview() {
                       <span className="text-xs font-bold text-text-primary">
                         {(student.points || 0).toLocaleString()}
                       </span>
-                      <span className="text-[9px] text-text-muted ml-0.5">XP</span>
+                      <span className="text-[10px] text-text-muted ml-0.5">XP</span>
                     </div>
-                  </Link>
-                ))}
+                  </RowWrapper>
+                  );
+                })}
               </div>
             </div>
           )}

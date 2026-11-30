@@ -261,9 +261,9 @@ export default function PublicProfilePage() {
         <div className="w-16 h-16 rounded-2xl bg-red-500/10 border border-red-500/20 text-red-400 flex items-center justify-center mx-auto shadow-sm">
           <User className="w-8 h-8" />
         </div>
-        <h2 className="text-2xl sm:text-3xl font-heading font-black text-text-primary tracking-tight">
+        <h1 className="text-2xl sm:text-3xl font-heading font-black text-text-primary tracking-tight">
           Profile Not Found
-        </h2>
+        </h1>
         <p className="text-sm text-text-muted leading-relaxed max-w-md mx-auto">
           The requested profile @{targetUsername} either does not exist, has changed handles, or has not been published yet.
         </p>

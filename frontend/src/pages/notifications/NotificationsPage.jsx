@@ -193,24 +193,30 @@ export default function NotificationsPage() {
         </div>
 
         {/* Category Filter Tabs */}
-        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-1">
-          {CATEGORY_TABS.map((tab) => {
-            const isActive = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => handleTabChange(tab.id)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all cursor-pointer focus-ring ${
-                  isActive
-                    ? 'bg-brand-navy text-white dark:bg-brand-mint dark:text-brand-navy font-bold shadow-sm'
-                    : 'bg-surface-elevated text-text-muted border border-border hover:bg-surface-card hover:text-text-primary'
-                }`}
-              >
-                {tab.label}
-              </button>
-            );
-          })}
+        <div className="relative">
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-1 pr-8 md:pr-0">
+            {CATEGORY_TABS.map((tab) => {
+              const isActive = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => handleTabChange(tab.id)}
+                  className={`px-3 py-1.5 min-h-[36px] rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition-all cursor-pointer focus-ring ${
+                    isActive
+                      ? 'bg-brand-navy text-white dark:bg-brand-mint dark:text-brand-navy font-bold shadow-sm'
+                      : 'bg-surface-elevated text-text-muted border border-border hover:bg-surface-card hover:text-text-primary'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+          <div
+            className="pointer-events-none absolute right-0 top-0 bottom-0 w-8 bg-gradient-to-l from-bg-base via-bg-base/80 to-transparent md:hidden"
+            aria-hidden="true"
+          />
         </div>
       </div>
 

@@ -341,11 +341,18 @@ function Login() {
                 </div>
 
                 {/* Form */}
-                <div className="space-y-5">
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    handleSendOtp();
+                  }}
+                  noValidate
+                  className="space-y-5"
+                >
                   <div>
                     <label
                       htmlFor="login-email"
-                      className="mb-2.5 block text-[9px] font-bold uppercase tracking-[0.2em] text-white/34"
+                      className="mb-2.5 block text-[10px] font-bold uppercase tracking-[0.2em] text-white/34"
                     >
                       Email address
                     </label>
@@ -444,8 +451,7 @@ function Login() {
 
                   {/* CTA */}
                   <button
-                    type="button"
-                    onClick={handleSendOtp}
+                    type="submit"
                     disabled={loading}
                     className="group relative h-[58px] w-full overflow-hidden rounded-[18px] border border-[#f6ed4a]/25 bg-[#f6ed4a] text-[#07111a] shadow-[0_18px_45px_rgba(246,237,74,0.12)] transition-all duration-500 hover:-translate-y-0.5 hover:shadow-[0_24px_60px_rgba(246,237,74,0.18)] active:translate-y-0 disabled:cursor-not-allowed disabled:opacity-70"
                   >
@@ -498,7 +504,7 @@ function Login() {
                       )}
                     </span>
                   </button>
-                </div>
+                </form>
 
                 {/* Security */}
                 <div className="mt-6 grid grid-cols-3 gap-2">

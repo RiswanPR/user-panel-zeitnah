@@ -34,6 +34,7 @@ export interface LeaderboardStudentDto {
   streak: number;
   isVerified: boolean;
   isYou: boolean;
+  isPublicProfileAvailable: boolean;
 }
 
 export interface CourseLeaderboardStudentDto {
@@ -51,6 +52,7 @@ export interface CourseLeaderboardStudentDto {
   streak: number;
   isVerified: boolean;
   isYou: boolean;
+  isPublicProfileAvailable: boolean;
 }
 
 @Injectable()
@@ -112,6 +114,9 @@ export class LeaderboardService {
       streak,
       isVerified: Boolean(userObj.account_Status?.isVerified),
       isYou,
+      isPublicProfileAvailable:
+        userObj.profileVisibility !== 'PRIVATE' &&
+        userObj.publicProfilePublished !== false,
     };
   }
 
@@ -244,6 +249,8 @@ export class LeaderboardService {
         'account_Status.isVerified': {
           $ifNull: ['$account_Status.isVerified', false],
         },
+        profileVisibility: 1,
+        publicProfilePublished: 1,
       },
     };
 
@@ -906,7 +913,7 @@ export class LeaderboardService {
     const enrolledStudents = await this.userModel
       .find(filter)
       .select(
-        'name username avatar course createdAt accessStatus feeAccessDenied feeBlocked accessBlocked canAccess gamification.level gamification.rank gamification.activityDates account_Status.isVerified',
+        'name username avatar course createdAt accessStatus feeAccessDenied feeBlocked accessBlocked canAccess gamification.level gamification.rank gamification.activityDates account_Status.isVerified profileVisibility publicProfilePublished',
       )
       .limit(1000)
       .lean();
@@ -947,6 +954,9 @@ export class LeaderboardService {
           isVerified: Boolean(student.account_Status?.isVerified),
           createdAt: student.createdAt || new Date(0),
           isYou: student._id.toString() === currentUserId,
+          isPublicProfileAvailable:
+            student.profileVisibility !== 'PRIVATE' &&
+            student.publicProfilePublished !== false,
         };
       })
       .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
@@ -990,6 +1000,7 @@ export class LeaderboardService {
           streak: student.streak,
           isVerified: student.isVerified,
           isYou: student.isYou,
+          isPublicProfileAvailable: student.isPublicProfileAvailable,
         };
       }),
     );
@@ -1017,6 +1028,7 @@ export class LeaderboardService {
           streak: student.streak,
           isVerified: student.isVerified,
           isYou: student.isYou,
+          isPublicProfileAvailable: student.isPublicProfileAvailable,
         };
       }),
     );

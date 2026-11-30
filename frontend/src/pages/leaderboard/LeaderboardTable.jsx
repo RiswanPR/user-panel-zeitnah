@@ -14,6 +14,7 @@ import {
   Navigation,
   X,
 } from "lucide-react";
+import OptimizedImage from "../../components/ui/OptimizedImage";
 
 export default function LeaderboardTable({
   learners = [],
@@ -188,39 +189,76 @@ export default function LeaderboardTable({
 
                       {/* Learner Identity */}
                       <td className="py-4 px-4">
-                        <Link
-                          to={profileUrl}
-                          className="flex items-center gap-3 group-hover:text-brand-mint transition-colors cursor-pointer"
-                        >
-                          <div className="relative w-9 h-9 rounded-full overflow-hidden border border-border bg-surface-elevated flex items-center justify-center shrink-0">
-                            {student.avatar ? (
-                              <img
-                                src={student.avatar}
-                                alt={student.name}
-                                className="w-full h-full object-cover"
-                              />
-                            ) : (
-                              <User className="w-4 h-4 text-text-muted" />
-                            )}
-                          </div>
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-1.5">
-                              <span className="font-semibold text-sm text-text-primary truncate max-w-[180px] group-hover:text-brand-mint transition-colors">
-                                {student.name}
-                              </span>
-                              {isYou && (
-                                <span className="rounded-md bg-brand-yellow/15 border border-brand-yellow/30 px-1.5 py-0.2 text-[9px] font-black uppercase tracking-wider text-brand-yellow">
-                                  YOU
+                        {student.username && student.isPublicProfileAvailable !== false ? (
+                          <Link
+                            to={profileUrl}
+                            className="flex items-center gap-3 group-hover:text-brand-mint transition-colors cursor-pointer"
+                          >
+                            <div className="relative w-9 h-9 rounded-full overflow-hidden border border-border bg-surface-elevated flex items-center justify-center shrink-0">
+                              {student.avatar ? (
+                                <OptimizedImage
+                                  src={student.avatar}
+                                  alt={student.name}
+                                  containerClassName="w-full h-full"
+                                  className="w-full h-full object-cover"
+                                  fallback={<User className="w-4 h-4 text-text-muted" />}
+                                />
+                              ) : (
+                                <User className="w-4 h-4 text-text-muted" />
+                              )}
+                            </div>
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span className="font-semibold text-sm text-text-primary truncate max-w-[180px] group-hover:text-brand-mint transition-colors">
+                                  {student.name}
+                                </span>
+                                {isYou && (
+                                  <span className="rounded-md bg-brand-yellow/15 border border-brand-yellow/30 px-1.5 py-0.2 text-[10px] font-black uppercase tracking-wider text-brand-yellow">
+                                    YOU
+                                  </span>
+                                )}
+                              </div>
+                              {student.username && (
+                                <span className="text-[11px] text-text-muted font-mono block truncate">
+                                  @{student.username}
                                 </span>
                               )}
                             </div>
-                            {student.username && (
-                              <span className="text-[11px] text-text-muted font-mono block truncate">
-                                @{student.username}
-                              </span>
-                            )}
+                          </Link>
+                        ) : (
+                          <div className="flex items-center gap-3">
+                            <div className="relative w-9 h-9 rounded-full overflow-hidden border border-border bg-surface-elevated flex items-center justify-center shrink-0">
+                              {student.avatar ? (
+                                <OptimizedImage
+                                  src={student.avatar}
+                                  alt={student.name}
+                                  containerClassName="w-full h-full"
+                                  className="w-full h-full object-cover"
+                                  fallback={<User className="w-4 h-4 text-text-muted" />}
+                                />
+                              ) : (
+                                <User className="w-4 h-4 text-text-muted" />
+                              )}
+                            </div>
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span className="font-semibold text-sm text-text-primary truncate max-w-[180px]">
+                                  {student.name}
+                                </span>
+                                {isYou && (
+                                  <span className="rounded-md bg-brand-yellow/15 border border-brand-yellow/30 px-1.5 py-0.2 text-[10px] font-black uppercase tracking-wider text-brand-yellow">
+                                    YOU
+                                  </span>
+                                )}
+                              </div>
+                              {student.username && (
+                                <span className="text-[11px] text-text-muted font-mono block truncate">
+                                  @{student.username}
+                                </span>
+                              )}
+                            </div>
                           </div>
-                        </Link>
+                        )}
                       </td>
 
                       {/* Level */}
@@ -339,32 +377,62 @@ export default function LeaderboardTable({
                 </div>
 
                 {/* Identity: Avatar + Name + Handle */}
-                <Link
-                  to={profileUrl}
-                  className="flex items-center gap-3 mb-3 cursor-pointer group"
-                >
-                  <div className="w-10 h-10 rounded-full overflow-hidden border border-border bg-surface-elevated flex items-center justify-center shrink-0">
-                    {student.avatar ? (
-                      <img
-                        src={student.avatar}
-                        alt={student.name}
-                        className="w-full h-full object-cover"
-                      />
-                    ) : (
-                      <User className="w-5 h-5 text-text-muted" />
-                    )}
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <p className="font-semibold text-sm text-text-primary truncate group-hover:text-brand-mint transition-colors">
-                      {student.name}
-                    </p>
-                    {student.username && (
-                      <p className="text-xs text-text-muted font-mono truncate">
-                        @{student.username}
+                {student.username && student.isPublicProfileAvailable !== false ? (
+                  <Link
+                    to={profileUrl}
+                    className="flex items-center gap-3 mb-3 cursor-pointer group"
+                  >
+                    <div className="w-10 h-10 rounded-full overflow-hidden border border-border bg-surface-elevated flex items-center justify-center shrink-0">
+                      {student.avatar ? (
+                        <OptimizedImage
+                          src={student.avatar}
+                          alt={student.name}
+                          containerClassName="w-full h-full"
+                          className="w-full h-full object-cover"
+                          fallback={<User className="w-5 h-5 text-text-muted" />}
+                        />
+                      ) : (
+                        <User className="w-5 h-5 text-text-muted" />
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="font-semibold text-sm text-text-primary truncate group-hover:text-brand-mint transition-colors">
+                        {student.name}
                       </p>
-                    )}
+                      {student.username && (
+                        <p className="text-xs text-text-muted font-mono truncate">
+                          @{student.username}
+                        </p>
+                      )}
+                    </div>
+                  </Link>
+                ) : (
+                  <div className="flex items-center gap-3 mb-3">
+                    <div className="w-10 h-10 rounded-full overflow-hidden border border-border bg-surface-elevated flex items-center justify-center shrink-0">
+                      {student.avatar ? (
+                        <OptimizedImage
+                          src={student.avatar}
+                          alt={student.name}
+                          containerClassName="w-full h-full"
+                          className="w-full h-full object-cover"
+                          fallback={<User className="w-5 h-5 text-text-muted" />}
+                        />
+                      ) : (
+                        <User className="w-5 h-5 text-text-muted" />
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="font-semibold text-sm text-text-primary truncate">
+                        {student.name}
+                      </p>
+                      {student.username && (
+                        <p className="text-xs text-text-muted font-mono truncate">
+                          @{student.username}
+                        </p>
+                      )}
+                    </div>
                   </div>
-                </Link>
+                )}
 
                 {/* Bottom Metadata: Level + Rank + Classes Done */}
                 <div className="flex items-center justify-between pt-2.5 border-t border-border text-xs text-text-muted">

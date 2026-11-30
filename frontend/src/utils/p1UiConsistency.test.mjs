@@ -23,7 +23,8 @@ describe('P1 UI, Overlay, Media Fallback & Metadata Consistency', () => {
     assert.match(onboardingCtx, /export function useOptionalOnboarding/);
     assert.match(cookieBanner, /useOptionalOnboarding/);
     assert.match(cookieBanner, /if \(isOnboardingOpen \|\| \(!isVisible && !showPreferencesModal\)\) return null/);
-    assert.match(cookieBanner, /bottom-\[calc\(4\.75rem\+env\(safe-area-inset-bottom,0px\)\)\]\s+md:bottom-4/);
+    assert.match(cookieBanner, /bottom-\[calc\(5\.25rem\+env\(safe-area-inset-bottom,0px\)\)\]/);
+    assert.match(cookieBanner, /z-50 pointer-events-auto/);
   });
 
   it('Profile page & section headers prevent 390px mobile horizontal overflow', () => {
@@ -113,5 +114,28 @@ describe('P1 UI, Overlay, Media Fallback & Metadata Consistency', () => {
     });
 
     assert.equal(normalized.overallProgress.totalClasses, 86);
+  });
+
+  it('PageHeader, MainLayout, Business/Job logos, Auth forms & CourseClasses satisfy UI/UX audit regressions', () => {
+    const pageHeader = fs.readFileSync(path.join(SRC_ROOT, 'components/ui/PageHeader.jsx'), 'utf8');
+    const mainLayout = fs.readFileSync(path.join(SRC_ROOT, 'layouts/MainLayout.jsx'), 'utf8');
+    const bizDiscovery = fs.readFileSync(path.join(SRC_ROOT, 'pages/business/BusinessDiscoveryPage.jsx'), 'utf8');
+    const bizPublic = fs.readFileSync(path.join(SRC_ROOT, 'pages/business/PublicBusinessProfilePage.jsx'), 'utf8');
+    const jobDetail = fs.readFileSync(path.join(SRC_ROOT, 'pages/jobs/JobDetailPage.jsx'), 'utf8');
+    const courseClasses = fs.readFileSync(path.join(SRC_ROOT, 'pages/courses/CourseClasses.jsx'), 'utf8');
+    const authCtx = fs.readFileSync(path.join(SRC_ROOT, 'context/AuthContext.tsx'), 'utf8');
+    const loginPage = fs.readFileSync(path.join(SRC_ROOT, 'pages/auth/Login.jsx'), 'utf8');
+    const otpPage = fs.readFileSync(path.join(SRC_ROOT, 'pages/auth/VerifyLoginOtp.jsx'), 'utf8');
+
+    assert.match(pageHeader, /w-full md:w-auto min-w-0 max-w-full/);
+    assert.match(mainLayout, /!isClassroomActive\s*&&\s*\(\s*!isReelsActive/);
+    assert.match(bizDiscovery, /<BusinessLogo/);
+    assert.match(bizPublic, /<BusinessLogo/);
+    assert.match(bizPublic, /whitespace-nowrap shrink-0/);
+    assert.match(jobDetail, /<BusinessLogo/);
+    assert.doesNotMatch(courseClasses, /chapterCode \|\| "01"/);
+    assert.match(authCtx, /status === 429/);
+    assert.match(loginPage, /<form[\s\S]*type="submit"/);
+    assert.match(otpPage, /<form[\s\S]*type="submit"/);
   });
 });

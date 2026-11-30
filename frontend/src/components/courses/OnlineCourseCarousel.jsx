@@ -189,20 +189,24 @@ const OnlineCourseCarousel = memo(function OnlineCourseCarousel({ courses }) {
       {/* ── Dot Indicator (Mobile) ── */}
       {courses.length > 1 && (
         <div
-          className="mt-4 flex items-center justify-center gap-1.5 sm:hidden"
-          aria-hidden="true"
+          className="mt-2 flex items-center justify-center gap-0.5 sm:hidden"
         >
-          {courses.map((_, i) => (
+          {courses.map((course, i) => (
             <button
-              key={i}
+              key={course?._id || course?.id || i}
               type="button"
               onClick={() => scrollToIndex(i)}
-              className={`rounded-full transition-all duration-300 ${
-                i === currentIndex
-                  ? "w-4 h-1.5 bg-brand-mint"
-                  : "w-1.5 h-1.5 bg-border"
-              }`}
-            />
+              aria-label={`View slide ${i + 1}`}
+              className="min-h-[36px] min-w-[28px] p-2 flex items-center justify-center cursor-pointer"
+            >
+              <span
+                className={`rounded-full transition-all duration-300 ${
+                  i === currentIndex
+                    ? "w-4 h-1.5 bg-brand-mint"
+                    : "w-1.5 h-1.5 bg-border"
+                }`}
+              />
+            </button>
           ))}
         </div>
       )}

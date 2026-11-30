@@ -47,6 +47,7 @@ function ClassCard({ cls, courseType, index, onLockedClick, onOpen }) {
               <OptimizedImage
                 src={thumbnailUrl}
                 alt={cls.title}
+                fallback={null}
                 containerClassName="h-full w-full"
                 className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
               />

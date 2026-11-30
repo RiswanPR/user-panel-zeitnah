@@ -195,9 +195,9 @@ export default function ConversationList({
               Zeitnah
             </span>
             <span className="text-text-faint font-light text-xs">/</span>
-            <h2 className="text-base sm:text-lg font-heading font-black text-text-primary tracking-tight">
+            <h1 className="text-base sm:text-lg font-heading font-black text-text-primary tracking-tight">
               Messages
-            </h2>
+            </h1>
             {unreadCounts?.unreadMessages > 0 && (
               <span className="ml-1 px-1.5 py-0.5 rounded-full bg-brand-mint/15 text-brand-navy dark:text-brand-mint border border-brand-mint/30 text-[10px] font-mono font-bold tracking-tight">
                 {unreadCounts.unreadMessages}

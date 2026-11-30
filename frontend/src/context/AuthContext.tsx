@@ -114,6 +114,7 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
             const status = refreshError?.response?.status;
             const isTransient =
               !refreshError?.response ||
+              status === 429 ||
               status >= 500 ||
               Boolean(refreshError?.isOffline) ||
               Boolean(refreshError?.isTimeout);

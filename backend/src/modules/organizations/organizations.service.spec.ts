@@ -66,6 +66,7 @@ describe('OrganizationsService', () => {
           name: 'Zeitnah Labs',
           slug: 'zeitnah-labs',
           type: OrganizationType.STARTUP,
+          logo: 'organizations/logos/old-logo.png',
         }),
       })),
       findById: jest.fn().mockResolvedValue({
@@ -83,6 +84,7 @@ describe('OrganizationsService', () => {
                   _id: new Types.ObjectId(),
                   name: 'Zeitnah Labs',
                   slug: 'zeitnah-labs',
+                  logo: 'organizations/logos/old-logo.png',
                 },
               ]),
             }),
@@ -160,6 +162,13 @@ describe('OrganizationsService', () => {
     expect(res).toBeDefined();
     expect(res.data.length).toBe(1);
     expect(res.total).toBe(1);
+    expect(mockSignedUrlService.generateSignedImageUrl).toHaveBeenCalledWith(
+      'organizations/logos/old-logo.png',
+      86400 * 7,
+    );
+    expect(res.data[0].logo).toBe(
+      'https://cdn.zeitnah.com/organizations/logos/old-logo.png',
+    );
   });
 
   it('should get organization by slug', async () => {
@@ -167,6 +176,9 @@ describe('OrganizationsService', () => {
     expect(res).toBeDefined();
     expect(res.name).toBe('Zeitnah Labs');
     expect(res.memberCount).toBe(5);
+    expect(res.logo).toBe(
+      'https://cdn.zeitnah.com/organizations/logos/old-logo.png',
+    );
   });
 
   describe('Business Logo Upload & Validation', () => {
