@@ -17,6 +17,11 @@ import { ErrorReportsController } from './error-reports/error-reports.controller
 import { TroubleshootController } from './troubleshoot/troubleshoot.controller';
 import { AnnouncementsController } from './announcements/announcements.controller';
 import { AnnouncementsService } from './announcements/announcements.service';
+import { AuditLogsController } from './audit-logs/audit-logs.controller';
+import { CommunityMediaController } from './community/controllers/community-media.controller';
+import { StoryController } from './community/controllers/story.controller';
+import { CommunityOwnershipGuard } from './community/guards/community-ownership.guard';
+import { OrganizationsService } from './organizations/organizations.service';
 
 describe('Post-57a17bb Security Hardening Regression Suite', () => {
   const pipe = new ValidationPipe({
@@ -160,6 +165,20 @@ describe('Post-57a17bb Security Hardening Regression Suite', () => {
         service.recordJobFeedback('bad-user-id', new Types.ObjectId().toHexString(), 'INTERESTED'),
       ).rejects.toThrow(BadRequestException);
 
+      await expect(
+        service.getJobRecommendationExplanation(
+          new Types.ObjectId().toHexString(),
+          'bad-job-id',
+        ),
+      ).rejects.toThrow(BadRequestException);
+
+      await expect(
+        service.getJobRecommendationExplanation(
+          'bad-user-id',
+          new Types.ObjectId().toHexString(),
+        ),
+      ).rejects.toThrow(BadRequestException);
+
       expect(oppModel.findById).not.toHaveBeenCalled();
     });
   });
@@ -244,6 +263,68 @@ describe('Post-57a17bb Security Hardening Regression Suite', () => {
         'EDUCATOR',
       );
       expect(educatorVisible).toHaveLength(1);
+    });
+
+    it('standardizes superuser and canonical role checks across audit logs, community media, stories, ownership guard, and organizations', async () => {
+      const mockAuditService = { find: jest.fn().mockResolvedValue({ data: [] }) } as any;
+      const auditCtrl = new AuditLogsController(mockAuditService);
+      await auditCtrl.find({ user: { userId: 'u-1', role: 'superuser' } } as any);
+      expect(mockAuditService.find).toHaveBeenCalledWith(
+        expect.objectContaining({ actor: undefined }),
+      );
+
+      const mockJobService = { getJobStatus: jest.fn().mockResolvedValue({}) } as any;
+      const mediaCtrl = new CommunityMediaController(mockJobService);
+      await mediaCtrl.getMediaStatus('media-1', { user: { userId: 'u-1', role: 'superuser' } });
+      expect(mockJobService.getJobStatus).toHaveBeenCalledWith('media-1', 'u-1', true);
+
+      const mockStoryService = { createStory: jest.fn().mockResolvedValue({}) } as any;
+      const storyCtrl = new StoryController(mockStoryService, {} as any);
+      await storyCtrl.createStory(
+        { headers: {}, user: { userId: 'u-1', primaryRole: 'ADMIN' } } as any,
+        { type: 'TEXT', text: 'Notice' } as any,
+      );
+      expect(mockStoryService.createStory).toHaveBeenCalledWith(
+        'u-1',
+        expect.anything(),
+        true,
+        undefined,
+      );
+
+      const guard = new CommunityOwnershipGuard({} as any);
+      expect(
+        guard.canActivate({
+          switchToHttp: () => ({
+            getRequest: () => ({ user: { role: 'superuser' } }),
+          }),
+        } as any),
+      ).toBe(true);
+
+      const createOrgMock = jest.fn().mockResolvedValue({
+        _id: new Types.ObjectId(),
+        name: 'Admin Created Org',
+        slug: 'admin-created-org',
+      });
+      const orgService = new OrganizationsService(
+        {
+          findOne: jest.fn().mockResolvedValue(null),
+          create: createOrgMock,
+        } as any,
+        { create: jest.fn().mockResolvedValue({}) } as any,
+        {
+          findById: jest.fn().mockResolvedValue({
+            role: 'superuser',
+            primaryRole: 'STUDENT',
+          }),
+        } as any,
+      );
+      await expect(
+        orgService.createOrganization(new Types.ObjectId().toHexString(), {
+          name: 'Admin Created Org',
+          type: 'ENGINEERING_FIRM' as any,
+        } as any),
+      ).resolves.toMatchObject({ name: 'Admin Created Org' });
+      expect(createOrgMock).toHaveBeenCalled();
     });
   });
 });

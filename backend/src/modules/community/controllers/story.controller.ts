@@ -17,6 +17,7 @@ import {
   StoryReplyDto,
 } from '../dto/story.dto';
 import { JwtAuthGuard } from '../../../common/guards/jwt-auth.guard';
+import { isPlatformAdmin } from '../../../common/utils/role-normalization.util';
 import { CommunityOwnershipGuard } from '../guards/community-ownership.guard';
 import { NotificationsService } from '../../notifications/notifications.service';
 
@@ -38,7 +39,7 @@ export class StoryController {
   @ApiOperation({ summary: 'Upload a new story' })
   async createStory(@Req() req, @Body() data: CreateStoryDto) {
     const userId = this.getUserId(req);
-    const isAdmin = req.user?.role === 'admin';
+    const isAdmin = isPlatformAdmin(req.user);
     const idempotencyKey =
       (req.headers['idempotency-key'] as string) ||
       (req.headers['x-idempotency-key'] as string) ||

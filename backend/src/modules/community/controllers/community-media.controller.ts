@@ -16,6 +16,7 @@ import {
   ApiParam,
 } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../../../common/guards/jwt-auth.guard';
+import { isPlatformAdmin } from '../../../common/utils/role-normalization.util';
 import { CommunityMediaJobService } from '../services/community-media-job.service';
 import { CommunityMusicService } from '../services/community-music.service';
 import { RetryMediaJobDto } from '../dto/retry-media-job.dto';
@@ -43,8 +44,7 @@ export class CommunityMediaController {
     }
 
     const userId = this.getUserId(req);
-    const isAdmin =
-      req.user?.role === 'admin' || req.user?.primaryRole === 'ADMIN';
+    const isAdmin = isPlatformAdmin(req.user);
 
     return this.jobService.getJobStatus(mediaId, userId, isAdmin);
   }
@@ -64,8 +64,7 @@ export class CommunityMediaController {
     }
 
     const userId = this.getUserId(req);
-    const isAdmin =
-      req.user?.role === 'admin' || req.user?.primaryRole === 'ADMIN';
+    const isAdmin = isPlatformAdmin(req.user);
     const effectiveBody: RetryMediaJobDto = body || {};
 
     let resolvedAudioConfig = effectiveBody?.audioConfig;

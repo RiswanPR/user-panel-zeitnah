@@ -102,7 +102,7 @@ export class OrganizationsService {
       if (user) {
         const normalizedRole = normalizeCanonicalPrimaryRole(user.primaryRole);
         const isRecruiterOrFounder = normalizedRole === 'RECRUITER';
-        const isAdmin = user.role === 'admin' || user.primaryRole === 'ADMIN';
+        const isAdmin = isPlatformAdmin(user);
 
         if (!isRecruiterOrFounder && !isAdmin) {
           throw new ForbiddenException(
@@ -285,7 +285,7 @@ export class OrganizationsService {
       if (user) {
         const normalizedRole = normalizeCanonicalPrimaryRole(user.primaryRole);
         const isRecruiterOrFounder = normalizedRole === 'RECRUITER';
-        const isAdmin = user.role === 'admin' || user.primaryRole === 'ADMIN';
+        const isAdmin = isPlatformAdmin(user);
 
         if (!isRecruiterOrFounder && !isAdmin) {
           throw new ForbiddenException(

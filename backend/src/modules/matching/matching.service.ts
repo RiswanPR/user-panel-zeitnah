@@ -1407,10 +1407,12 @@ export class MatchingService {
    * Get "Why this job matches" structured explanation
    */
   async getJobRecommendationExplanation(userId: string, jobId: string) {
-    const job = (await this.oppModel.findById(jobId).lean()) as any;
+    const userObjId = this.toObjectId(userId, 'userId');
+    const jobObjId = this.toObjectId(jobId, 'jobId');
+    const job = (await this.oppModel.findById(jobObjId).lean()) as any;
     if (!job) throw new NotFoundException('Job not found');
 
-    const user = (await this.userModel.findById(userId).lean()) as any;
+    const user = (await this.userModel.findById(userObjId).lean()) as any;
     if (!user) throw new NotFoundException('User not found');
 
     // Look for cached recommendation
@@ -1418,8 +1420,8 @@ export class MatchingService {
     if (this.userJobRecModel) {
       rec = await this.userJobRecModel
         .findOne({
-          userId: new Types.ObjectId(userId),
-          jobId: new Types.ObjectId(jobId),
+          userId: userObjId,
+          jobId: jobObjId,
         })
         .lean();
     }
@@ -1430,7 +1432,7 @@ export class MatchingService {
       if (this.projectModel) {
         projects = await this.projectModel
           .find({
-            ownerId: new Types.ObjectId(userId),
+            ownerId: userObjId,
             visibility: { $ne: ProjectVisibility.PRIVATE },
           })
           .select(

@@ -5,6 +5,10 @@ import {
   ForbiddenException,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
+import {
+  isPlatformAdmin,
+  normalizeCanonicalPrimaryRole,
+} from '../../../common/utils/role-normalization.util';
 
 @Injectable()
 export class CommunityOwnershipGuard implements CanActivate {
@@ -16,10 +20,9 @@ export class CommunityOwnershipGuard implements CanActivate {
 
     // Admins and educators/moderators can bypass ownership checks
     const isElevated =
-      user?.role === 'admin' ||
-      user?.primaryRole === 'ADMIN' ||
-      user?.role === 'teacher' ||
-      user?.primaryRole === 'EDUCATOR';
+      isPlatformAdmin(user) ||
+      normalizeCanonicalPrimaryRole(user?.primaryRole) === 'EDUCATOR' ||
+      normalizeCanonicalPrimaryRole(user?.role) === 'EDUCATOR';
     if (isElevated) {
       return true;
     }

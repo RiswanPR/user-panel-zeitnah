@@ -12,6 +12,7 @@ import { Throttle } from '@nestjs/throttler';
 import type { Request } from 'express';
 
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { isPlatformAdmin } from '../../common/utils/role-normalization.util';
 import type { AuthenticatedUser } from '../auth/auth.service';
 import type { AuditLogSeverity } from './schemas/audit-log.schema';
 import { AuditLogsService } from './audit-logs.service';
@@ -47,10 +48,7 @@ export class AuditLogsController {
     limit?: string,
   ) {
     return this.auditLogsService.find({
-      actor:
-        req.user?.role === 'admin' || req.user?.primaryRole === 'ADMIN'
-          ? undefined
-          : req.user.userId,
+      actor: isPlatformAdmin(req.user) ? undefined : req.user.userId,
       action,
       entityType,
       severity,
