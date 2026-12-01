@@ -38,6 +38,7 @@ export type UserDevice = {
   refreshToken: string | null;
   refreshTokenExpiry: Date | null;
   previousRefreshToken?: string | null;
+  previousRefreshGraceUsed?: boolean;
   tokenRotatedAt?: Date | null;
 };
 
@@ -203,6 +204,11 @@ export class User {
         previousRefreshToken: {
           type: String,
           default: null,
+        },
+
+        previousRefreshGraceUsed: {
+          type: Boolean,
+          default: false,
         },
 
         tokenRotatedAt: {

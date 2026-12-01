@@ -1821,10 +1821,16 @@ export class CoursesService {
     const firstTwoChapters = this.sortChaptersByOrder(
       course.chapters || [],
     ).slice(0, 2);
+    const chapterOrder = Number((chapter as any)?.order);
     const isFreePreviewChapter = firstTwoChapters.some(
       (c: any) =>
-        c.uniqueCode === chapterCode ||
-        c._id?.toString() === (chapter as any)._id?.toString(),
+        (Boolean(c?.uniqueCode) &&
+          Boolean(chapterCode) &&
+          c.uniqueCode === chapterCode) ||
+        (Number.isFinite(chapterOrder) &&
+          Number(c?.order) === chapterOrder &&
+          chapterOrder >= 1 &&
+          chapterOrder <= 2),
     );
     const isChapterUnlocked =
       purchased || (isRecording && isFreePreviewChapter);

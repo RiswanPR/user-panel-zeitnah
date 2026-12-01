@@ -28,6 +28,7 @@ import {
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 
 import { OptionalJwtAuthGuard } from '../../common/guards/optional-jwt-auth.guard';
+import { isPlatformAdmin } from '../../common/utils/role-normalization.util';
 
 @Controller('courses')
 export class CoursesController {
@@ -299,7 +300,7 @@ export class CoursesController {
   @UseGuards(JwtAuthGuard)
   @Post('video/:classId/convert-to-hls')
   async convertVideoToHls(@Param('classId') classId: string, @Req() req: any) {
-    if (req.user?.role !== 'admin') {
+    if (!isPlatformAdmin(req.user)) {
       throw new ForbiddenException('Admin access required');
     }
     return this.coursesService.convertVideoToHls(classId);

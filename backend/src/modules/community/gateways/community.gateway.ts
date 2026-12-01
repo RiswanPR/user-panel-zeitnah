@@ -77,8 +77,9 @@ export class CommunityGateway
         return;
       }
 
-      // Join user's personal room for direct notifications
+      // Join user's personal room for direct notifications and public community feed room
       await client.join(`user_${authResult.userId}`);
+      await client.join('community_public');
     } catch {
       client.disconnect();
     }
@@ -157,6 +158,129 @@ export class CommunityGateway
     }
   }
 
+  private async verifyCourseAccessIfScoped(
+    courseId: string | undefined,
+    client: Socket,
+  ): Promise<boolean> {
+    if (!courseId) return true;
+    const cleanCourseId = String(courseId).trim();
+    if (!Types.ObjectId.isValid(cleanCourseId) || !this.coursesService) {
+      client.emit?.('error', {
+        code: !Types.ObjectId.isValid(cleanCourseId)
+          ? 'INVALID_COURSE_ID'
+          : 'SERVICE_UNAVAILABLE',
+        message: !Types.ObjectId.isValid(cleanCourseId)
+          ? 'Invalid course ID format (must be a 24-character hexadecimal ID)'
+          : 'Course authorization service is unavailable',
+      });
+      return false;
+    }
+    const userId = client.data?.userId ? String(client.data.userId) : '';
+    const role =
+      client.data?.user?.primaryRole || client.data?.user?.role || undefined;
+    const authorized = await this.coursesService.canUserAccessCourse(
+      cleanCourseId,
+      userId,
+      role,
+    );
+    if (!authorized) {
+      client.emit?.('error', {
+        code: 'FORBIDDEN',
+        message: 'You are not authorized to access this course room',
+      });
+      return false;
+    }
+    return true;
+  }
+
+  @SubscribeMessage('join_post_room')
+  async handleJoinPostRoom(
+    @MessageBody() data: { postId: string; courseId?: string },
+    @ConnectedSocket() client: Socket,
+  ) {
+    const userId = client.data?.userId ? String(client.data.userId) : '';
+    if (!userId) {
+      client.emit?.('error', {
+        code: 'UNAUTHENTICATED',
+        message: 'Authentication required to join post room',
+      });
+      return;
+    }
+    const postId = data?.postId ? String(data.postId).trim() : '';
+    if (!postId || !Types.ObjectId.isValid(postId)) {
+      client.emit?.('error', {
+        code: 'INVALID_POST_ID',
+        message: 'Invalid post ID format',
+      });
+      return;
+    }
+    if (!(await this.verifyCourseAccessIfScoped(data?.courseId, client))) {
+      return;
+    }
+    await client.join(`post_${postId}`);
+    client.emit?.('joined_post_room', { postId });
+  }
+
+  @SubscribeMessage('leave_post_room')
+  async handleLeavePostRoom(
+    @MessageBody() data: { postId: string },
+    @ConnectedSocket() client: Socket,
+  ) {
+    const postId = data?.postId ? String(data.postId).trim() : '';
+    if (postId) {
+      await client.leave(`post_${postId}`);
+    }
+  }
+
+  @SubscribeMessage('join_entity_room')
+  async handleJoinEntityRoom(
+    @MessageBody() data: { entityId: string; courseId?: string },
+    @ConnectedSocket() client: Socket,
+  ) {
+    const userId = client.data?.userId ? String(client.data.userId) : '';
+    if (!userId) {
+      client.emit?.('error', {
+        code: 'UNAUTHENTICATED',
+        message: 'Authentication required to join entity room',
+      });
+      return;
+    }
+    const entityId = data?.entityId ? String(data.entityId).trim() : '';
+    if (!entityId || !Types.ObjectId.isValid(entityId)) {
+      client.emit?.('error', {
+        code: 'INVALID_ENTITY_ID',
+        message: 'Invalid entity ID format',
+      });
+      return;
+    }
+    if (!(await this.verifyCourseAccessIfScoped(data?.courseId, client))) {
+      return;
+    }
+    await client.join(`entity_${entityId}`);
+    client.emit?.('joined_entity_room', { entityId });
+  }
+
+  private resolveCommunityRoom(
+    payload: any,
+    fallbackPublic = true,
+  ): string | null {
+    const courseId = payload?.courseId ? String(payload.courseId).trim() : '';
+    if (courseId) {
+      return `course_${courseId}`;
+    }
+    const groupId = payload?.groupId || payload?.learningSpaceId || payload?.spaceId;
+    if (groupId) {
+      return `group_${String(groupId).trim()}`;
+    }
+    const isRestrictedAudience =
+      (payload?.audience && payload.audience !== 'PUBLIC') ||
+      (payload?.visibility && payload.visibility !== 'PUBLIC');
+    if (isRestrictedAudience || !fallbackPublic) {
+      return null;
+    }
+    return 'community_public';
+  }
+
   // Helper methods to be called from Services
 
   private lastEmitTimes = new Map<string, number>();
@@ -191,23 +315,38 @@ export class CommunityGateway
     }
     this.lastEmitTimes.set(throttleKey, now);
 
-    if (courseId) {
-      this.server.to(`course_${courseId}`).emit('post_created', post);
-    } else {
-      this.server.emit('post_created', post); // Public feed broadcast
+    const room = courseId
+      ? `course_${String(courseId).trim()}`
+      : this.resolveCommunityRoom(post, true);
+    if (room) {
+      this.server.to(room).emit('post_created', post);
     }
   }
 
   emitStoryCreated(story: any) {
-    this.server.emit('story_created', story);
+    const room = this.resolveCommunityRoom(story, true);
+    if (room) {
+      this.server.to(room).emit('story_created', story);
+    }
   }
 
-  emitCommentAdded(postId: string, comment: any) {
-    this.server.emit(`post_${postId}_comments`, { action: 'added', comment });
+  emitCommentAdded(postId: string, comment: any, targetRoom?: string) {
+    const room =
+      targetRoom ||
+      this.resolveCommunityRoom(comment, false) ||
+      `post_${postId}`;
+    this.server.to(room).emit(`post_${postId}_comments`, {
+      action: 'added',
+      comment,
+    });
   }
 
-  emitReaction(entityId: string, reaction: any) {
-    this.server.emit(`entity_${entityId}_reaction`, reaction);
+  emitReaction(entityId: string, reaction: any, targetRoom?: string) {
+    const room =
+      targetRoom ||
+      this.resolveCommunityRoom(reaction, false) ||
+      `entity_${entityId}`;
+    this.server.to(room).emit(`entity_${entityId}_reaction`, reaction);
   }
 
   emitNotification(userId: string, notification: any) {

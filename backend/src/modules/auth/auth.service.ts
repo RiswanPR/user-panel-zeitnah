@@ -174,8 +174,15 @@ export class AuthService {
     return this.refreshTokenExpiresIn;
   }
 
+  private static readonly REFRESH_GRACE_WINDOW_MS = 15000;
+  private static readonly MAX_GRACE_CACHE_SIZE = 2048;
+
   private readonly accessTokenSecret: string;
   private readonly refreshTokenSecret: string;
+  private readonly recentGraceRotations = new Map<
+    string,
+    { response: Record<string, any>; expiresAt: number }
+  >();
 
   constructor(
     @InjectModel(User.name)
@@ -736,6 +743,7 @@ export class AuthService {
             ...extraSetFields,
             'devices.$.refreshToken': devicePayload.refreshToken,
             'devices.$.previousRefreshToken': null,
+            'devices.$.previousRefreshGraceUsed': false,
             'devices.$.tokenRotatedAt': null,
             'devices.$.refreshTokenExpiry': devicePayload.refreshTokenExpiry,
             'devices.$.lastSeen': devicePayload.lastSeen,
@@ -998,6 +1006,8 @@ export class AuthService {
 
         previousRefreshToken: null,
 
+        previousRefreshGraceUsed: false,
+
         tokenRotatedAt: null,
       });
     }
@@ -1017,6 +1027,7 @@ export class AuthService {
     if (device) {
       device.refreshToken = tokens.refreshTokenHash;
       device.previousRefreshToken = null;
+      device.previousRefreshGraceUsed = false;
       device.tokenRotatedAt = null;
       device.refreshTokenExpiry = tokens.refreshTokenExpiry;
       device.lastSeen = new Date();
@@ -1618,6 +1629,8 @@ export class AuthService {
 
       device.previousRefreshToken = null;
 
+      device.previousRefreshGraceUsed = false;
+
       device.tokenRotatedAt = null;
 
       device.refreshTokenExpiry = tokens.refreshTokenExpiry;
@@ -1711,6 +1724,225 @@ export class AuthService {
     };
   }
 
+  private buildGraceCacheKey(
+    userId: unknown,
+    deviceId: string,
+    previousRefreshHash: string,
+  ): string {
+    return `${String(userId)}:${deviceId}:${previousRefreshHash}`;
+  }
+
+  private storeGraceRotation(
+    key: string,
+    response: Record<string, any>,
+    expiresAt: number,
+  ): void {
+    const now = Date.now();
+    for (const [entryKey, entry] of this.recentGraceRotations.entries()) {
+      if (entry.expiresAt <= now) {
+        this.recentGraceRotations.delete(entryKey);
+      }
+    }
+    while (this.recentGraceRotations.size >= AuthService.MAX_GRACE_CACHE_SIZE) {
+      const oldestKey = this.recentGraceRotations.keys().next().value;
+      if (!oldestKey) break;
+      this.recentGraceRotations.delete(oldestKey);
+    }
+    this.recentGraceRotations.set(key, { response, expiresAt });
+  }
+
+  private consumeGraceRotation(key: string): Record<string, any> | null {
+    const entry = this.recentGraceRotations.get(key);
+    if (!entry) return null;
+    this.recentGraceRotations.delete(key);
+    if (Date.now() > entry.expiresAt) {
+      return null;
+    }
+    return entry.response;
+  }
+
+  private buildRefreshResponse(
+    user: any,
+    tokens: {
+      accessToken: string;
+      refreshToken: string;
+      refreshTokenExpiry: Date;
+    },
+  ) {
+    return {
+      message: 'Token refreshed successfully',
+      token: tokens.accessToken,
+      accessToken: tokens.accessToken,
+      refreshToken: tokens.refreshToken,
+      sessionExpiresAt: tokens.refreshTokenExpiry,
+      user: {
+        id: user._id,
+        name: user.name,
+        email: user.email,
+        username: user.username,
+        usernameClaimed: Boolean(user.usernameClaimed),
+        primaryRole:
+          normalizeCanonicalPrimaryRole(
+            user.primaryRole ||
+              (user.role === 'teacher'
+                ? 'EDUCATOR'
+                : user.role === 'recruiter'
+                  ? 'RECRUITER'
+                  : user.role === 'admin'
+                    ? 'ADMIN'
+                    : 'STUDENT'),
+          ) || (user.role === 'admin' ? 'ADMIN' : 'STUDENT'),
+        role: user.role,
+      },
+    };
+  }
+
+  private async revokeCompromisedDeviceSession(
+    userId: unknown,
+    deviceId: string,
+    reason: string,
+  ): Promise<never> {
+    await this.userModel.updateOne(
+      { _id: userId },
+      { $pull: { devices: { deviceId } } },
+    );
+    emitSessionRevoked({
+      userId: String(userId),
+      deviceId: String(deviceId),
+      reason: 'refresh_token_reuse_or_mismatch',
+    });
+    this.logAuthEvent('REFRESH_TOKEN_MISMATCH_REVOKED', {
+      userId: String(userId),
+      deviceId,
+      reason,
+    });
+    throw new UnauthorizedException('Invalid refresh token');
+  }
+
+  private isWithinUnusedGraceWindow(device: any): boolean {
+    return Boolean(
+      device?.previousRefreshToken &&
+        !device?.previousRefreshGraceUsed &&
+        device?.tokenRotatedAt &&
+        Date.now() - new Date(device.tokenRotatedAt).getTime() <
+          AuthService.REFRESH_GRACE_WINDOW_MS,
+    );
+  }
+
+  private async handleGraceWindowRetry(
+    user: any,
+    deviceId: string,
+    currentRefreshHash: string,
+    previousRefreshHash: string,
+  ) {
+    const cacheKey = this.buildGraceCacheKey(
+      user._id,
+      deviceId,
+      previousRefreshHash,
+    );
+    const cachedResponse = this.consumeGraceRotation(cacheKey);
+    const now = new Date();
+
+    if (cachedResponse) {
+      // Claim single-use grace retry atomically without minting a second token chain
+      const claimResult: any = await this.userModel.updateOne(
+        {
+          _id: user._id,
+          devices: {
+            $elemMatch: {
+              deviceId,
+              previousRefreshToken: previousRefreshHash,
+              previousRefreshGraceUsed: { $ne: true },
+            },
+          },
+        },
+        {
+          $set: {
+            'devices.$.previousRefreshToken': null,
+            'devices.$.previousRefreshGraceUsed': true,
+            'devices.$.lastSeen': now,
+            'account_Status.lastSeen': now,
+          },
+        },
+      );
+
+      if (claimResult && claimResult.matchedCount === 0) {
+        return this.revokeCompromisedDeviceSession(
+          user._id,
+          deviceId,
+          'Previous refresh token grace retry already consumed',
+        );
+      }
+
+      await this.auditLogsService.record({
+        actor: user._id,
+        action: 'TOKEN_REFRESHED',
+        entityType: 'auth',
+        entityId: user._id.toString(),
+        deviceId,
+        message: 'Session token refreshed (idempotent grace retry)',
+      });
+      this.logAuthEvent('REFRESH_TOKEN_SUCCESS', {
+        userId: user._id.toString(),
+        deviceId,
+        usedPreviousToken: true,
+        idempotentGraceHit: true,
+      });
+      return cachedResponse;
+    }
+
+    // Cold-cache fallback (e.g. process restart mid-grace): allow at most one rotation and burn grace flag
+    const tokens = await this.generateAuthTokens(user, deviceId);
+    const fallbackResult: any = await this.userModel.updateOne(
+      {
+        _id: user._id,
+        devices: {
+          $elemMatch: {
+            deviceId,
+            refreshToken: currentRefreshHash,
+            previousRefreshToken: previousRefreshHash,
+            previousRefreshGraceUsed: { $ne: true },
+          },
+        },
+      },
+      {
+        $set: {
+          'devices.$.previousRefreshToken': null,
+          'devices.$.previousRefreshGraceUsed': true,
+          'devices.$.tokenRotatedAt': now,
+          'devices.$.refreshToken': tokens.refreshTokenHash,
+          'devices.$.refreshTokenExpiry': tokens.refreshTokenExpiry,
+          'devices.$.lastSeen': now,
+          'account_Status.lastSeen': now,
+        },
+      },
+    );
+
+    if (fallbackResult && fallbackResult.matchedCount === 0) {
+      return this.revokeCompromisedDeviceSession(
+        user._id,
+        deviceId,
+        'Concurrent replay detected during grace fallback',
+      );
+    }
+
+    await this.auditLogsService.record({
+      actor: user._id,
+      action: 'TOKEN_REFRESHED',
+      entityType: 'auth',
+      entityId: user._id.toString(),
+      deviceId,
+      message: 'Session token refreshed (single grace fallback)',
+    });
+    this.logAuthEvent('REFRESH_TOKEN_SUCCESS', {
+      userId: user._id.toString(),
+      deviceId,
+      usedPreviousToken: true,
+      idempotentGraceHit: false,
+    });
+    return this.buildRefreshResponse(user, tokens);
+  }
+
   async refreshToken(refreshToken: string) {
     let payload: RefreshTokenPayload;
 
@@ -1799,43 +2031,39 @@ export class AuthService {
 
     // Use tokenRotatedAt (never lastSeen) so periodic JwtStrategy lastSeen bumps cannot re-open the grace window
     let isPreviousValid = false;
-    if (
-      !isCurrentValid &&
-      device.previousRefreshToken &&
-      device.tokenRotatedAt &&
-      Date.now() - new Date(device.tokenRotatedAt).getTime() < 15000
-    ) {
+    if (!isCurrentValid && this.isWithinUnusedGraceWindow(device)) {
       isPreviousValid = await this.verifyRefreshTokenHash(
         refreshToken,
-        device.previousRefreshToken,
+        device.previousRefreshToken!,
       );
     }
 
     if (!isCurrentValid && !isPreviousValid) {
-      // Refresh reuse / mismatch beyond grace window: revoke the compromised device session immediately
-      await this.userModel.updateOne(
-        { _id: user._id },
-        { $pull: { devices: { deviceId: payload.deviceId } } },
+      // Refresh reuse / mismatch beyond or after single-use grace window: revoke device session immediately
+      return this.revokeCompromisedDeviceSession(
+        user._id,
+        payload.deviceId,
+        device.previousRefreshGraceUsed
+          ? 'Already-rotated refresh token replayed after grace retry'
+          : 'Refresh token hash does not match current or grace window',
       );
-      emitSessionRevoked({
-        userId: String(payload.userId),
-        deviceId: String(payload.deviceId),
-        reason: 'refresh_token_reuse_or_mismatch',
-      });
-      this.logAuthEvent('REFRESH_TOKEN_MISMATCH_REVOKED', {
-        userId: payload.userId,
-        deviceId: payload.deviceId,
-        reason: 'Refresh token hash does not match current or grace window',
-      });
-      throw new UnauthorizedException('Invalid refresh token');
     }
 
-    let tokens = await this.generateAuthTokens(user, payload.deviceId);
-    let rotatedAt = new Date();
-    let activeHashFilter = device.refreshToken;
+    if (isPreviousValid && !isCurrentValid && device.previousRefreshToken) {
+      return this.handleGraceWindowRetry(
+        user,
+        payload.deviceId,
+        device.refreshToken,
+        device.previousRefreshToken,
+      );
+    }
+
+    const tokens = await this.generateAuthTokens(user, payload.deviceId);
+    const rotatedAt = new Date();
+    const activeHashFilter = device.refreshToken;
 
     // Atomic CAS guard on current refreshToken hash so concurrent rotations cannot overwrite a winner
-    let updateResult: any = await this.userModel.updateOne(
+    const updateResult: any = await this.userModel.updateOne(
       {
         _id: user._id,
         devices: {
@@ -1848,6 +2076,7 @@ export class AuthService {
       {
         $set: {
           'devices.$.previousRefreshToken': activeHashFilter,
+          'devices.$.previousRefreshGraceUsed': false,
           'devices.$.tokenRotatedAt': rotatedAt,
           'devices.$.refreshToken': tokens.refreshTokenHash,
           'devices.$.refreshTokenExpiry': tokens.refreshTokenExpiry,
@@ -1858,7 +2087,7 @@ export class AuthService {
     );
 
     if (updateResult && updateResult.matchedCount === 0) {
-      // Check once whether another concurrent request just rotated this token within the 15s grace window
+      // Check once whether another concurrent request just rotated this token within the unused 15s grace window
       const latestUser = await this.userModel.findById(payload.userId).lean();
       const latestDevice = latestUser?.devices?.find(
         (d) => d.deviceId === payload.deviceId,
@@ -1866,49 +2095,34 @@ export class AuthService {
       const graceValid =
         latestDevice &&
         latestDevice.refreshToken &&
-        latestDevice.previousRefreshToken &&
-        latestDevice.tokenRotatedAt &&
-        Date.now() - new Date(latestDevice.tokenRotatedAt).getTime() < 15000 &&
+        this.isWithinUnusedGraceWindow(latestDevice) &&
         (await this.verifyRefreshTokenHash(
           refreshToken,
-          latestDevice.previousRefreshToken,
+          latestDevice.previousRefreshToken!,
         ));
 
-      if (graceValid && latestDevice) {
-        activeHashFilter = latestDevice.refreshToken;
-        tokens = await this.generateAuthTokens(user, payload.deviceId);
-        rotatedAt = new Date();
-        updateResult = await this.userModel.updateOne(
-          {
-            _id: user._id,
-            devices: {
-              $elemMatch: {
-                deviceId: payload.deviceId,
-                refreshToken: activeHashFilter,
-              },
-            },
-          },
-          {
-            $set: {
-              'devices.$.previousRefreshToken': activeHashFilter,
-              'devices.$.tokenRotatedAt': rotatedAt,
-              'devices.$.refreshToken': tokens.refreshTokenHash,
-              'devices.$.refreshTokenExpiry': tokens.refreshTokenExpiry,
-              'devices.$.lastSeen': rotatedAt,
-              'account_Status.lastSeen': rotatedAt,
-            },
-          },
+      if (graceValid && latestDevice?.previousRefreshToken) {
+        return this.handleGraceWindowRetry(
+          user,
+          payload.deviceId,
+          latestDevice.refreshToken!,
+          latestDevice.previousRefreshToken,
         );
       }
 
-      if (updateResult && updateResult.matchedCount === 0) {
-        this.logAuthEvent('REFRESH_TOKEN_CONCURRENT_CONFLICT', {
-          userId: payload.userId,
-          deviceId: payload.deviceId,
-        });
-        throw new UnauthorizedException('Refresh token already rotated');
-      }
+      this.logAuthEvent('REFRESH_TOKEN_CONCURRENT_CONFLICT', {
+        userId: payload.userId,
+        deviceId: payload.deviceId,
+      });
+      throw new UnauthorizedException('Refresh token already rotated');
     }
+
+    const response = this.buildRefreshResponse(user, tokens);
+    this.storeGraceRotation(
+      this.buildGraceCacheKey(user._id, payload.deviceId, activeHashFilter),
+      response,
+      rotatedAt.getTime() + AuthService.REFRESH_GRACE_WINDOW_MS,
+    );
 
     await this.auditLogsService.record({
       actor: user._id,
@@ -1922,46 +2136,10 @@ export class AuthService {
     this.logAuthEvent('REFRESH_TOKEN_SUCCESS', {
       userId: payload.userId,
       deviceId: payload.deviceId,
-      usedPreviousToken: isPreviousValid && !isCurrentValid,
+      usedPreviousToken: false,
     });
 
-    return {
-      message: 'Token refreshed successfully',
-
-      token: tokens.accessToken,
-
-      accessToken: tokens.accessToken,
-
-      refreshToken: tokens.refreshToken,
-
-      sessionExpiresAt: tokens.refreshTokenExpiry,
-
-      user: {
-        id: user._id,
-
-        name: user.name,
-
-        email: user.email,
-
-        username: user.username,
-
-        usernameClaimed: Boolean(user.usernameClaimed),
-
-        primaryRole:
-          normalizeCanonicalPrimaryRole(
-            user.primaryRole ||
-            (user.role === 'teacher'
-              ? 'EDUCATOR'
-              : user.role === 'recruiter'
-                ? 'RECRUITER'
-                : user.role === 'admin'
-                  ? 'ADMIN'
-                  : 'STUDENT'),
-          ) || (user.role === 'admin' ? 'ADMIN' : 'STUDENT'),
-
-        role: user.role,
-      },
-    };
+    return response;
   }
 
   async getActiveSessions(userData: AuthenticatedUser) {

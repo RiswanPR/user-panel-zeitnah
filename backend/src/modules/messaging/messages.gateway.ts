@@ -80,8 +80,7 @@ export class MessagesGateway
     try {
       const token =
         client.handshake.auth?.token ||
-        client.handshake.headers?.authorization?.split(' ')[1] ||
-        client.handshake.query?.token;
+        client.handshake.headers?.authorization?.split(' ')[1];
 
       if (!token || typeof token !== 'string') {
         this.logger.warn(

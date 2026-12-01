@@ -1019,19 +1019,33 @@ export class OrganizationsService {
   }
 
   /**
-   * List members of an organization with safe user projections
+   * List members of an organization with safe user projections.
+   * Requires authenticated caller; only active org members, creator, or platform admins
+   * receive internal userId, organizational role, and membership timestamps.
    */
-  async getMembers(orgId: string, viewerUserId?: string) {
+  async getMembers(
+    orgId: string,
+    viewerUserId?: string,
+    isAdminViewer = false,
+  ) {
     if (!Types.ObjectId.isValid(orgId)) {
       throw new BadRequestException('Invalid organization ID');
     }
+    if (!viewerUserId || !Types.ObjectId.isValid(viewerUserId)) {
+      throw new ForbiddenException(
+        'Authentication required to view organization members',
+      );
+    }
+
     const orgObjId = new Types.ObjectId(orgId);
     const org = await this.orgModel.findById(orgObjId).lean();
     if (!org) {
       throw new NotFoundException('Organization not found');
     }
 
-    await this.assertOrgReadableByViewer(org, viewerUserId);
+    const isOrgAuthorizedViewer =
+      isAdminViewer ||
+      (await this.assertOrgReadableByViewer(org, viewerUserId));
 
     const memberships = await this.membershipModel
       .find({ organizationId: orgObjId, status: MembershipStatus.ACTIVE })
@@ -1040,6 +1054,15 @@ export class OrganizationsService {
         'name username avatar headline currentRole primaryRole',
       )
       .lean();
+
+    if (!isOrgAuthorizedViewer) {
+      return memberships.map((m: any) => ({
+        name: m.userId?.name || 'Member',
+        username: m.userId?.username || '',
+        avatar: m.userId?.avatar || '',
+        headline: m.userId?.headline || '',
+      }));
+    }
 
     return memberships.map((m: any) => ({
       id: m._id,
