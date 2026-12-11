@@ -17,7 +17,8 @@
     "cap:open:android": "cap open android",
     "cap:open:ios": "cap open ios",
     "cap:build:android": "npm run build && cap sync android",
-    "cap:build:ios": "npm run build && cap sync ios"
+    "cap:build:ios": "npm run build && cap sync ios",
+    "test:web": "ZEITNAH_WEB_ONLY=1 node --test src/utils/*.test.mjs"
   },
   "dependencies": {
     "@fingerprintjs/fingerprintjs": "^5.2.0",

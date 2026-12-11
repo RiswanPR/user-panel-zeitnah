@@ -276,7 +276,7 @@ export function CurriculumContent({
 
                                 {isCurrent && (
                                   <span className="text-[9px] font-bold uppercase tracking-wider text-brand-mint px-2 py-0.5 rounded-full bg-brand-mint/20 border border-brand-mint/30 shrink-0">
-                                    Playing
+                                    Selected
                                   </span>
                                 )}
                               </button>

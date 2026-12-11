@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 
 export default function LearningHeader({
+  playbackState = null,
   course,
   chapter,
   currentClass,
@@ -26,19 +27,27 @@ export default function LearningHeader({
     Math.max(0, Math.round(learningProgress?.completionPercent || 0))
   );
 
-  const syncLabel = isClassCompleted
+  const syncLabel = playbackState === "FAILED"
+    ? "Playback unavailable"
+    : playbackState === "RETRYING"
+    ? "Reconnecting..."
+    : isClassCompleted
     ? 'Completed'
     : syncState === 'saved'
-    ? 'Synced'
+    ? 'Progress saved'
     : syncState === 'saving'
     ? 'Saving...'
     : syncState === 'watching'
-    ? 'Playing'
+    ? ((!playbackState || playbackState === 'PLAYING') ? 'Playing' : 'Connecting to player')
     : syncState === 'error'
     ? 'Sync Failed'
     : 'Ready';
 
-  const syncDotColor = isClassCompleted || syncState === 'saved'
+  const syncDotColor = playbackState === "FAILED"
+    ? 'bg-rose-500'
+    : playbackState === "RETRYING"
+    ? 'bg-amber-400 animate-pulse'
+    : isClassCompleted || syncState === 'saved'
     ? 'bg-emerald-400'
     : syncState === 'saving' || syncState === 'watching'
     ? 'bg-brand-mint animate-pulse'

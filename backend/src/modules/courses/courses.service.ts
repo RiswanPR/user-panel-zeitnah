@@ -1040,18 +1040,37 @@ export class CoursesService {
   }
 
   private async getVdoCipherPlaybackData(videoId: string) {
+    const attemptId = crypto.randomUUID();
+    const startedAt = Date.now();
+    type Availability =
+      | 'AVAILABLE'
+      | 'MISSING_CONFIGURATION'
+      | 'INVALID_RESPONSE'
+      | 'UPSTREAM_TIMEOUT'
+      | 'PROVIDER_UNAVAILABLE'
+      | 'PROVIDER_AUTHORIZATION_FAILED';
+    const finish = (
+      status: Availability,
+      credentials: { otp: string; playbackInfo: string } | null = null,
+      upstreamStatus?: number,
+    ) => {
+      console.info('[Playback]', {
+        attemptId,
+        provider: 'vdocipher',
+        status,
+        durationMs: Date.now() - startedAt,
+        upstreamStatus: Number.isInteger(upstreamStatus)
+          ? upstreamStatus
+          : undefined,
+      });
+      return { credentials, availability: { status, attemptId } };
+    };
     const secret = process.env.VDOCIPHER_API_SECRET?.trim();
-
-    if (!secret || !videoId) {
-      return null;
-    }
-
+    if (!secret || !videoId) return finish('MISSING_CONFIGURATION');
     try {
       const { data } = await axios.post(
         `https://dev.vdocipher.com/api/videos/${encodeURIComponent(videoId)}/otp`,
-        {
-          ttl: 3600,
-        },
+        { ttl: 3600 },
         {
           headers: {
             Accept: 'application/json',
@@ -1062,29 +1081,33 @@ export class CoursesService {
           signal: AbortSignal.timeout(6000),
         },
       );
-
-      if (!data?.otp || !data?.playbackInfo) {
-        console.warn(
-          '[VdoCipher] Invalid playback response — missing otp or playbackInfo',
-        );
-        return null;
+      if (
+        typeof data?.otp !== 'string' ||
+        !data.otp.trim() ||
+        typeof data?.playbackInfo !== 'string' ||
+        !data.playbackInfo.trim()
+      ) {
+        return finish('INVALID_RESPONSE');
       }
-
-      return {
+      return finish('AVAILABLE', {
         otp: data.otp,
         playbackInfo: data.playbackInfo,
-      };
+      });
     } catch (error: any) {
-      const isTimeout =
-        error?.code === 'ECONNABORTED' ||
-        error?.name === 'AbortError' ||
-        error?.message?.includes('timeout');
-      console.error(
-        `[VdoCipher] Failed to generate OTP${isTimeout ? ' (TIMEOUT)' : ''}`,
-        error?.response?.data || error?.message || error,
+      const upstreamStatus = error?.response?.status;
+      if (
+        ['ECONNABORTED', 'ETIMEDOUT', 'ERR_CANCELED'].includes(error?.code) ||
+        error?.name === 'AbortError'
+      ) {
+        return finish('UPSTREAM_TIMEOUT', null, upstreamStatus);
+      }
+      return finish(
+        upstreamStatus === 403
+          ? 'PROVIDER_AUTHORIZATION_FAILED'
+          : 'PROVIDER_UNAVAILABLE',
+        null,
+        upstreamStatus,
       );
-
-      return null;
     }
   }
 
@@ -2097,7 +2120,8 @@ export class CoursesService {
 
         videoSource,
 
-        vdoCipher,
+        vdoCipher: vdoCipher?.credentials ?? null,
+        playbackAvailability: vdoCipher?.availability ?? null,
 
         createdAt: cls.createdAt,
 

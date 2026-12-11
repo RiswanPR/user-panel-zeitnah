@@ -76,9 +76,7 @@ export class RedisService {
 
     await this.client.set(key, hashedOtp, { ex: ttlSeconds });
 
-    this.logger.debug(
-      `OTP stored for ${context}:${email} (TTL: ${ttlSeconds}s)`,
-    );
+    this.logger.debug(`OTP stored for ${context} (TTL: ${ttlSeconds}s)`);
   }
 
   /**
@@ -104,6 +102,6 @@ export class RedisService {
 
     await this.client.del(key);
 
-    this.logger.debug(`OTP deleted for ${context}:${email}`);
+    this.logger.debug(`OTP deleted for ${context}`);
   }
 }

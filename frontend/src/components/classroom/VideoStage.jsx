@@ -8,6 +8,8 @@ import { isIOSAppOrWebView, isZeitnahNativeApp, getUploadUrl } from '../../utils
 import { toMilliseconds, normalizeToSeconds, fromMilliseconds } from '../../utils/playerUnits';
 
 export default function VideoStage({
+  retryUi = { pending: false, remaining: 3, seconds: 0 },
+  onReportIssue,
   isS3Video,
   videoData,
   videoUrl,
@@ -453,7 +455,7 @@ export default function VideoStage({
                 </span>
               </div>
             )
-          ) : videoUrl ? (
+          ) : (videoUrl || vdoPlayerError) ? (
             isNativeApp ? (
               /* Unified Native Video Player Surface for ZeitnahMobile App */
               <div
@@ -613,42 +615,64 @@ export default function VideoStage({
               </div>
             ) : (
               <>
-                <iframe
-                  key={vdoCipher?.otp || videoUrl}
-                  ref={setIframeRef}
-                  src={videoUrl}
-                  className="h-full w-full block border-0"
-                  allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
-                  allowFullScreen
-                  referrerPolicy="strict-origin-when-cross-origin"
-                  title={classTitle || 'Video Lecture'}
-                />
+                {videoUrl && (
+                  <iframe
+                    key={vdoCipher?.otp || videoUrl}
+                    ref={setIframeRef}
+                    src={videoUrl}
+                    className="h-full w-full block border-0"
+                    allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
+                    allowFullScreen
+                    referrerPolicy="strict-origin-when-cross-origin"
+                    title={classTitle || 'Video Lecture'}
+                  />
+                )}
                 {vdoPlayerError && (
-                  <div className="absolute inset-0 z-40 bg-black flex items-center justify-center p-4 sm:p-6">
-                    <div className="w-full max-w-md rounded-2xl border border-border bg-surface-card p-6 sm:p-7 shadow-2xl flex flex-col items-center text-center">
-                      <div className="w-12 h-12 rounded-full bg-warning/20 flex items-center justify-center text-warning mb-4 shrink-0">
-                        <WifiOff className="w-6 h-6" />
+                  <div className="absolute inset-0 z-40 bg-black flex items-center justify-center p-2.5 sm:p-6 overflow-y-auto">
+                    <div className="w-full max-w-md my-auto rounded-xl sm:rounded-2xl border border-border bg-surface-card p-3 sm:p-7 shadow-2xl flex flex-col items-center text-center">
+                      <div className="w-8 h-8 sm:w-12 sm:h-12 rounded-full bg-warning/20 flex items-center justify-center text-warning mb-1.5 sm:mb-4 shrink-0">
+                        <WifiOff className="w-4 h-4 sm:w-6 sm:h-6" />
                       </div>
-                      <h3 className="text-base sm:text-lg font-bold text-text-primary mb-2">
+                      <h3 className="text-sm sm:text-lg font-bold text-text-primary mb-1 sm:mb-2">
                         {typeof vdoPlayerError === 'object' && vdoPlayerError?.title
                           ? vdoPlayerError.title
                           : 'Video Stream Notice'}
                       </h3>
-                      <p className="text-xs sm:text-sm text-text-secondary text-center max-w-sm mb-5">
+                      <p className="text-[11px] sm:text-sm text-text-secondary text-center max-w-sm mb-2 sm:mb-5 leading-snug">
                         {typeof vdoPlayerError === 'string'
                           ? vdoPlayerError
                           : vdoPlayerError?.message ||
                             'Stream interrupted by network jitter. Click below to fetch a fresh authenticated session.'}
                       </p>
-                      <div className="flex flex-wrap items-center justify-center gap-3">
-                        <button
-                          type="button"
-                          onClick={onVdoReload}
-                          className="inline-flex items-center gap-2 px-5 py-2.5 min-h-[44px] bg-brand-mint text-brand-navy font-bold text-xs uppercase tracking-wider rounded-xl hover:bg-brand-mint/90 transition-all cursor-pointer"
-                        >
-                          <RefreshCw className="w-4 h-4" />
-                          Reload Player
-                        </button>
+                      <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 mb-2 sm:mb-3">
+                        {onReportIssue && (
+                          <button type="button" onClick={onReportIssue} className="underline text-xs sm:text-sm cursor-pointer text-text-secondary hover:text-text-primary">Report Issue</button>
+                        )}
+                        {vdoPlayerError?.isRetryable !== false && (
+                          <p role="status" aria-live="polite" className="text-[11px] sm:text-xs text-text-secondary">
+                            {retryUi.pending
+                              ? 'Reconnecting to secure player…'
+                              : retryUi.remaining === 0
+                              ? 'Please try again later or report the issue.'
+                              : retryUi.seconds > 0
+                              ? `Retry available in ${retryUi.seconds}s (${retryUi.remaining} retries remaining)`
+                              : `${retryUi.remaining} retries remaining`}
+                          </p>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center justify-center gap-2 sm:gap-3">
+                        {vdoPlayerError?.isRetryable !== false && onVdoReload && (
+                          <button
+                            type="button"
+                            onClick={onVdoReload}
+                            disabled={retryUi.pending || retryUi.seconds > 0 || retryUi.remaining === 0}
+                            aria-busy={retryUi.pending}
+                            className="inline-flex items-center gap-2 px-4 sm:px-5 py-2 sm:py-2.5 min-h-[44px] bg-brand-mint text-brand-navy font-bold text-xs uppercase tracking-wider rounded-xl hover:bg-brand-mint/90 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                          >
+                            <RefreshCw className={`w-4 h-4 ${retryUi.pending ? 'animate-spin' : ''}`} />
+                            {retryUi.pending ? 'Reconnecting…' : retryUi.remaining === 0 ? 'Retry limit reached' : retryUi.seconds > 0 ? `Retry in ${retryUi.seconds}s` : 'Retry Playback'}
+                          </button>
+                        )}
                         {(typeof vdoPlayerError === 'object'
                           ? vdoPlayerError?.showSafariFallback
                           : isIOSRestricted) && (
@@ -678,14 +702,30 @@ export default function VideoStage({
               <p className="text-xs text-text-muted max-w-sm">
                 Please check your connection and retry to fetch a fresh playback token.
               </p>
+              {onReportIssue && (
+                <button type="button" onClick={onReportIssue} className="underline text-xs text-text-secondary hover:text-white cursor-pointer">
+                  Report Issue
+                </button>
+              )}
+              <p role="status" aria-live="polite" className="text-xs text-text-secondary">
+                {retryUi.pending
+                  ? 'Reconnecting to secure player…'
+                  : retryUi.remaining === 0
+                  ? 'Please try again later or report the issue.'
+                  : retryUi.seconds > 0
+                  ? `Retry available in ${retryUi.seconds}s (${retryUi.remaining} retries remaining)`
+                  : `${retryUi.remaining} retries remaining`}
+              </p>
               {onVdoReload && (
                 <button
                   type="button"
                   onClick={onVdoReload}
-                  className="inline-flex items-center gap-2 px-4 py-2 min-h-[44px] rounded-xl bg-brand-mint text-brand-navy font-bold text-xs uppercase tracking-wider hover:bg-brand-mint/90 transition-all cursor-pointer"
+                  disabled={retryUi.pending || retryUi.seconds > 0 || retryUi.remaining === 0}
+                  aria-busy={retryUi.pending}
+                  className="inline-flex items-center gap-2 px-4 py-2 min-h-[44px] rounded-xl bg-brand-mint text-brand-navy font-bold text-xs uppercase tracking-wider hover:bg-brand-mint/90 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  Retry Video
+                  <RefreshCw className={`w-3.5 h-3.5 ${retryUi.pending ? 'animate-spin' : ''}`} />
+                  {retryUi.pending ? 'Reconnecting…' : retryUi.remaining === 0 ? 'Retry limit reached' : retryUi.seconds > 0 ? `Retry in ${retryUi.seconds}s` : 'Retry Video'}
                 </button>
               )}
             </div>

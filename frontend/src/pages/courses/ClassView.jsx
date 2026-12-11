@@ -1,3 +1,12 @@
+import { createPlaybackTelemetry } from '../../utils/playbackTelemetry.mjs';
+import {
+  PLAYBACK_STATES,
+  hasVerifiedTimeAdvancement,
+  createRetryGuardState,
+  getRetryUiSnapshot,
+  beginRetryAttempt,
+  finishRetryAttempt,
+} from '../../utils/playbackLifecycle.mjs';
 import React, { Component, useEffect, useRef, useState, useContext, useCallback, useMemo } from "react";
 import { useNavigate, useParams, Link } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
@@ -401,6 +410,7 @@ function ClassView() {
   const [videoData, setVideoData] = useState(null);
   const [progressState, setProgressState] = useState(null);
   const [syncState, setSyncState] = useState("idle"); // "idle" | "saving" | "saved" | "watching" | "error"
+  const [playbackState, setPlaybackState] = useState(PLAYBACK_STATES.SELECTED);
   const [vdoPlayerError, setVdoPlayerError] = useState(false);
   const [vdoReloadCount, setVdoReloadCount] = useState(0);
 
@@ -459,6 +469,7 @@ function ClassView() {
   }, []);
   const playerRef = useRef(null);
   const s3PlayerRef = useRef(null);
+  const attemptTelemetryRef = useRef(null);
   const triggerLessonCompletionEffectsRef = useRef(null);
   const lastSyncedRef = useRef({
     currentTime: 0,
@@ -525,12 +536,18 @@ function ClassView() {
         s3ProgressRef,
       });
       latestRequestedClassIdRef.current = routeClassId;
+      attemptTelemetryRef.current?.cancel();
+      attemptTelemetryRef.current = null;
+      retryController.current?.abort();
+      retryController.current = null;
+      retryGuard.current = createRetryGuardState(routeClassId);
       setCourseChapters([]);
       setChapterClasses([]);
       setData(null);
       dataRef.current = null;
       setProgressState(null);
       setVideoData(null);
+      setPlaybackState(PLAYBACK_STATES.SELECTED);
       setVdoPlayerError(false);
       setCurrentVideoTime(0);
       setSyncState("idle");
@@ -578,6 +595,7 @@ function ClassView() {
       dataRef.current = null;
       setProgressState(null);
       setVideoData(null);
+      setPlaybackState(PLAYBACK_STATES.SELECTED);
       setVdoPlayerError(false);
       setCurrentVideoTime(0);
       setSyncState("idle");
@@ -662,6 +680,24 @@ function ClassView() {
         classPayload.course?.type,
         classPayload.class?.videoSource
       );
+
+      if (videoSource !== "s3") {
+        attemptTelemetryRef.current?.cancel();
+        const attemptTelemetry = createPlaybackTelemetry(
+          classPayload.class?.playbackAvailability?.attemptId
+        );
+        attemptTelemetryRef.current = attemptTelemetry;
+        const currentRetries =
+          retryGuard.current.lesson === targetId ? retryGuard.current.count : 0;
+        attemptTelemetry.record("playback_requested", currentRetries);
+        attemptTelemetry.record("authorization_completed", currentRetries);
+        if (
+          classPayload.class?.playbackAvailability?.status &&
+          classPayload.class.playbackAvailability.status !== "AVAILABLE"
+        ) {
+          attemptTelemetry.record("playback_failed", currentRetries);
+        }
+      }
 
       // Diagnostic: Record OTP/playbackInfo fetch metadata without logging secrets
       recordOtpStatus({
@@ -1038,6 +1074,18 @@ function ClassView() {
     }
     let cancelled = false;
     let cleanup = () => { };
+    const currentRetries =
+      retryGuard.current.lesson === boundClassId ? retryGuard.current.count : 0;
+    const telemetry =
+      attemptTelemetryRef.current ||
+      createPlaybackTelemetry(classData?.playbackAvailability?.attemptId);
+    attemptTelemetryRef.current = telemetry;
+    telemetry.record("credentials_received", currentRetries);
+    telemetry.record("player_initializing", currentRetries);
+    setPlaybackState(PLAYBACK_STATES.INITIALIZING);
+    let verifiedAdvancement = false;
+    let lastObservedTime = null;
+    let advancementTimer = null;
     let saveInFlight = false;
     let pendingSaveOptions = null;
     let completedPersisted = Boolean(
@@ -1046,7 +1094,7 @@ function ClassView() {
     );
 
     const buildProgressSnapshot = async (completed = false) => {
-      if (!playerRef.current) return null;
+      if (!verifiedAdvancement || cancelled || !playerRef.current) return null;
       const player = playerRef.current;
       const [sessionPlayedSeconds, sessionCoveredSeconds] = await Promise.all([
         player.api.getTotalPlayed(),
@@ -1078,7 +1126,7 @@ function ClassView() {
       completed = false,
       force = false,
     } = {}) => {
-      if (cancelled || !playerRef.current || !boundClassId) return;
+      if (cancelled || !verifiedAdvancement || !playerRef.current || !boundClassId) return;
       if (dataRef.current?.purchased === false) return;
 
       const effectiveCompleted = Boolean(completed && !completedPersisted);
@@ -1179,6 +1227,7 @@ function ClassView() {
     };
 
     const captureFinalSnapshotSync = (forceCompleted = false) => {
+      if (!verifiedAdvancement) return latestSnapshotRef.current;
       if (!playerRef.current?.video || !boundClassId) {
         if (forceCompleted && latestSnapshotRef.current && latestSnapshotRef.current.classId === boundClassId) {
           latestSnapshotRef.current = {
@@ -1231,6 +1280,7 @@ function ClassView() {
         }
       };
 
+      cleanup = clearWatchdog;
       try {
         // Bounded 25-second initialization watchdog:
         // Detects silent network hangs, DNS failures, or adblockers where iframe hangs without postMessage
@@ -1238,11 +1288,14 @@ function ClassView() {
           if (cancelled || boundClassId !== activeClassIdRef.current) return;
           if (playerRef.current?.video?.readyState >= 1) return;
           console.warn("[VdoCipher] Player initialization timed out after 25s");
+          telemetry.record("startup_timeout", currentRetries);
+          telemetry.record("playback_failed", currentRetries);
           setSyncState("error");
           const formatted = formatVdoPlayerError({
             code: "INITIALIZATION_TIMEOUT",
             message: "Video player initialization timed out. Please check your internet connection and reload.",
           });
+          setPlaybackState(PLAYBACK_STATES.FAILED);
           setVdoPlayerError(formatted);
         }, 25000);
 
@@ -1257,6 +1310,7 @@ function ClassView() {
           clearWatchdog();
           return;
         }
+        telemetry.record("sdk_ready", currentRetries);
         const player = window.VdoPlayer.getInstance(targetIframe);
         playerRef.current = player;
 
@@ -1276,28 +1330,79 @@ function ClassView() {
           void persistProgress({ force: true });
         };
         const onTimeUpdate = () => {
-          clearWatchdog();
           if (cancelled || boundClassId !== activeClassIdRef.current) return;
+          const observedTime = Number(player.video.currentTime);
+          if (
+            hasVerifiedTimeAdvancement({
+              currentTime: observedTime,
+              lastObservedTime,
+              paused: Boolean(player.video.paused),
+              seeking: Boolean(player.video.seeking),
+            })
+          ) {
+            telemetry.record("playback_started", currentRetries);
+            if (currentRetries > 0) {
+              telemetry.record("playback_recovered", currentRetries);
+            }
+            verifiedAdvancement = true;
+            setPlaybackState(PLAYBACK_STATES.PLAYING);
+            clearWatchdog();
+            if (advancementTimer) {
+              window.clearTimeout(advancementTimer);
+              advancementTimer = null;
+            }
+            setSyncState("watching");
+          }
+          if (Number.isFinite(observedTime)) {
+            lastObservedTime = observedTime;
+          }
           setCurrentVideoTime(player.video.currentTime || 0);
           void persistProgress();
         };
         const onPlay = () => {
-          clearWatchdog();
           if (cancelled || boundClassId !== activeClassIdRef.current) return;
-          setSyncState("watching");
+          lastObservedTime = Number(player.video.currentTime);
+          window.clearTimeout(advancementTimer);
+          advancementTimer = window.setTimeout(() => {
+            if (cancelled || boundClassId !== activeClassIdRef.current || player.video.paused) return;
+            if (!verifiedAdvancement) {
+              telemetry.record("startup_timeout", currentRetries);
+            }
+            telemetry.record("playback_failed", currentRetries);
+            setSyncState("error");
+            setPlaybackState(PLAYBACK_STATES.FAILED);
+            setVdoPlayerError({
+              title: "Video temporarily unavailable",
+              message: "The secure player has not started playback. Please try again shortly.",
+              isRetryable: true,
+            });
+          }, 25000);
           void buildProgressSnapshot(false);
         };
         const onPause = () => {
-          if (cancelled) return;
+          if (cancelled || boundClassId !== activeClassIdRef.current) return;
+          window.clearTimeout(advancementTimer);
+          advancementTimer = null;
+          setPlaybackState((prev) =>
+            prev === PLAYBACK_STATES.FAILED ? prev : PLAYBACK_STATES.PAUSED
+          );
           void persistProgress({ force: true });
         };
         const onSeeked = () => {
-          if (cancelled) return;
+          if (cancelled || boundClassId !== activeClassIdRef.current) return;
+          const seekTime = Number(player.video.currentTime);
+          if (Number.isFinite(seekTime)) {
+            lastObservedTime = seekTime;
+          }
           void persistProgress({ force: true });
         };
         const onEnded = () => {
-          if (cancelled || completedPersisted) return;
-          void persistProgress({ completed: true, force: true });
+          if (cancelled || boundClassId !== activeClassIdRef.current || !verifiedAdvancement) return;
+          telemetry.record("playback_ended", currentRetries);
+          setPlaybackState(PLAYBACK_STATES.ENDED);
+          if (!completedPersisted) {
+            void persistProgress({ completed: true, force: true });
+          }
         };
         const progressInterval = window.setInterval(async () => {
           if (cancelled || boundClassId !== activeClassIdRef.current) return;
@@ -1334,9 +1439,15 @@ function ClassView() {
 
         const handlePlayerError = (err) => {
           clearWatchdog();
+          window.clearTimeout(advancementTimer);
+          advancementTimer = null;
+          if (cancelled || boundClassId !== activeClassIdRef.current) return;
           recordVdoError(err);
-          console.warn("[VdoCipher] Player error intercepted:", err);
-          const formatted = formatVdoPlayerError(err);
+          telemetry.record("playback_failed", currentRetries);
+          console.warn("[Playback] Player error");
+          const formatted = formatVdoPlayerError({ code: "PLAYER_UNAVAILABLE", message: "The secure video player is temporarily unavailable." });
+          setSyncState("error");
+          setPlaybackState(PLAYBACK_STATES.FAILED);
           setVdoPlayerError(formatted);
         };
 
@@ -1349,9 +1460,15 @@ function ClassView() {
               // Provider error interception: clear watchdog and surface error
               if (payload.event === "error" || payload.type === "error" || payload.error) {
                 clearWatchdog();
+                window.clearTimeout(advancementTimer);
+                advancementTimer = null;
+                if (cancelled || boundClassId !== activeClassIdRef.current) return;
                 recordVdoError(payload);
-                console.warn("[VdoCipher] PostMessage error intercepted:", payload);
-                const formatted = formatVdoPlayerError(payload?.error || payload);
+                telemetry.record("playback_failed", currentRetries);
+                console.warn("[Playback] Player message error");
+                const formatted = formatVdoPlayerError({ code: "PLAYER_UNAVAILABLE", message: "The secure video player is temporarily unavailable." });
+                setSyncState("error");
+                setPlaybackState(PLAYBACK_STATES.FAILED);
                 setVdoPlayerError(formatted);
               }
               // Note: Readiness cancellation is strictly handled via verified player.video
@@ -1392,11 +1509,13 @@ function ClassView() {
       } catch (error) {
         clearWatchdog();
         if (cancelled || boundClassId !== activeClassIdRef.current) return;
-        console.warn("[VdoCipher] setup error:", error);
+        console.warn("[Playback] SDK setup failed");
+        telemetry.record("playback_failed", currentRetries);
         setSyncState("error");
+        setPlaybackState(PLAYBACK_STATES.FAILED);
         const formatted = formatVdoPlayerError({
           code: "SDK_LOAD_FAILED",
-          message: error?.message || "The video player engine could not be loaded",
+          message: "The secure video player could not be loaded. Please try again shortly.",
         });
         setVdoPlayerError(formatted);
       }
@@ -1405,6 +1524,8 @@ function ClassView() {
     void setupPlayer();
     return () => {
       cancelled = true;
+      telemetry.cancel();
+      window.clearTimeout(advancementTimer);
       captureFinalSnapshotSync(Boolean(pendingSaveOptions?.completed));
       pendingSaveOptions = null;
       cleanup();
@@ -1413,18 +1534,68 @@ function ClassView() {
     };
   }, [activeClassId, data?.class?._id, data?.class?.vdoCipher?.otp, data?.class?.vdoCipher?.playbackInfo, vdoReloadCount, mountedIframe]);
 
+  useEffect(() => {
+    const classIdInData = data?.class?._id || data?.class?.id;
+    if (!classIdInData || !activeClassId || String(classIdInData) !== String(activeClassId)) {
+      return;
+    }
+    const availability = data?.class?.playbackAvailability;
+    if (availability && availability.status !== "AVAILABLE") {
+      setPlaybackState(PLAYBACK_STATES.FAILED);
+      setSyncState("error");
+      setVdoPlayerError({
+        title: "Video temporarily unavailable",
+        message: "We're having trouble connecting to the secure video player. Please try again shortly.",
+        isRetryable: availability.status !== "MISSING_CONFIGURATION",
+      });
+    }
+  }, [activeClassId, data?.class?._id, data?.class?.id, data?.class?.playbackAvailability]);
+
+  const retryController = useRef(null);
+  useEffect(() => () => {
+    retryController.current?.abort();
+  }, [activeClassId]);
+  const [retryUi, setRetryUi] = useState({ pending: false, remaining: 3, seconds: 0, exhausted: false });
+  const retryGuard = useRef(createRetryGuardState(null));
+  useEffect(() => {
+    const update = () => {
+      const next = getRetryUiSnapshot(retryGuard.current, activeClassId);
+      setRetryUi((prev) =>
+        prev.pending === next.pending &&
+        prev.remaining === next.remaining &&
+        prev.seconds === next.seconds &&
+        prev.exhausted === next.exhausted
+          ? prev
+          : next
+      );
+    };
+    update();
+    const timer = window.setInterval(update, 250);
+    return () => window.clearInterval(timer);
+  }, [activeClassId]);
   // VdoCipher reload handler with request sequencing
   const handleVdoReload = useCallback(async () => {
-    setVdoPlayerError(false);
-    setVdoReloadCount((c) => c + 1);
     if (!activeClassId) return;
+    const attempt = beginRetryAttempt(retryGuard.current, activeClassId);
+    retryGuard.current = attempt.guard;
+    if (!attempt.started) return;
+    setPlaybackState(PLAYBACK_STATES.RETRYING);
+    setRetryUi(attempt.ui);
+    attemptTelemetryRef.current?.record("retry_requested", attempt.attemptNumber);
+    const controller = new AbortController();
+    retryController.current = controller;
     const requestedLessonId = activeClassId;
     const currentSeq = ++reloadSequenceRef.current;
 
     try {
-      const res = await api.get(`/courses/class/${requestedLessonId}`);
+      await api.post("/courses/start-stream", {
+        classId: requestedLessonId,
+        deviceId: await getDeviceId(),
+        browserFingerprint: JSON.stringify(getBrowserFingerprint()),
+      }, { signal: controller.signal });
+      const res = await api.get(`/courses/class/${requestedLessonId}`, { signal: controller.signal });
       if (
-        isReloadRequestSuperseded(
+        controller.signal.aborted || isReloadRequestSuperseded(
           currentSeq,
           reloadSequenceRef.current,
           requestedLessonId,
@@ -1433,11 +1604,28 @@ function ClassView() {
       ) {
         return;
       }
+      attemptTelemetryRef.current?.record("retry_completed", attempt.attemptNumber);
+      const nextAvailability = res.data?.class?.playbackAvailability;
+      attemptTelemetryRef.current?.cancel();
+      const nextTelemetry = createPlaybackTelemetry(nextAvailability?.attemptId);
+      attemptTelemetryRef.current = nextTelemetry;
+      nextTelemetry.record("playback_requested", attempt.attemptNumber);
+      nextTelemetry.record("authorization_completed", attempt.attemptNumber);
+      if (nextAvailability && nextAvailability.status !== "AVAILABLE") {
+        nextTelemetry.record("playback_failed", attempt.attemptNumber);
+        setPlaybackState(PLAYBACK_STATES.FAILED);
+        setSyncState("error");
+      } else {
+        setVdoPlayerError(false);
+        setSyncState("idle");
+        setPlaybackState(PLAYBACK_STATES.INITIALIZING);
+      }
+      setVdoReloadCount((c) => c + 1);
       setData(res.data);
       setProgressState(res.data.progress || null);
     } catch (err) {
       if (
-        isReloadRequestSuperseded(
+        controller.signal.aborted || isReloadRequestSuperseded(
           currentSeq,
           reloadSequenceRef.current,
           requestedLessonId,
@@ -1446,13 +1634,27 @@ function ClassView() {
       ) {
         return;
       }
-      console.error("Failed to reload class data:", err);
+      console.warn("[Playback] Credential reload failed");
+      attemptTelemetryRef.current?.record("playback_failed", attempt.attemptNumber);
+      setSyncState("error");
+      setPlaybackState(PLAYBACK_STATES.FAILED);
+      const status = err?.response?.status;
       setVdoPlayerError({
-        title: "Playback Reload Failed",
-        message: "Could not reload the video stream credentials. Please check your connection and retry.",
-        isRetryable: true,
+        title: status === 403 ? "Playback Restricted" : status === 401 ? "Session Expired" : "Playback Reload Failed",
+        message: status === 403
+          ? "Playback access is currently restricted for this session or device."
+          : status === 401
+          ? "Your login session has expired. Please sign in again to continue."
+          : "Could not reload the video stream credentials. Please check your connection and retry.",
+        isRetryable: status !== 403 && status !== 401,
       });
       toast.error("Reload failed", "Could not reload the video. Please try again.");
+    } finally {
+      if (retryController.current === controller) {
+        retryController.current = null;
+      }
+      finishRetryAttempt(retryGuard.current, requestedLessonId, attempt.attemptNumber);
+      setRetryUi(getRetryUiSnapshot(retryGuard.current, activeClassIdRef.current));
     }
   }, [activeClassId, toast]);
 
@@ -1547,6 +1749,11 @@ function ClassView() {
 
       // 2. Reset lesson-specific refs and UI state for the transition
       resetLessonRuntimeRefs();
+      attemptTelemetryRef.current?.cancel();
+      attemptTelemetryRef.current = null;
+      retryController.current?.abort();
+      retryController.current = null;
+      retryGuard.current = createRetryGuardState(targetId);
 
       if (
         lesson.chapterCode &&
@@ -1556,7 +1763,12 @@ function ClassView() {
         setChapterClasses([]);
       }
 
+      setData(null);
+      dataRef.current = null;
+      setProgressState(null);
+      setVideoData(null);
       setCurrentVideoTime(0);
+      setPlaybackState(PLAYBACK_STATES.SELECTED);
       setVdoPlayerError(false);
       setSyncState("idle");
       setCurriculumOpen(false);
@@ -1977,7 +2189,9 @@ function ClassView() {
             isAccessDenied
               ? holdInfo
                 ? holdInfo.title
-                : "Course Enrollment Required"
+                : /device/i.test(loadError.message || "")
+                  ? "Playback Active on Another Device"
+                  : "Course Enrollment Required"
               : isAuthError
                 ? "Session Expired"
                 : isNotFound
@@ -2048,6 +2262,15 @@ function ClassView() {
           Responsive breadcrumbs, sync status, curriculum toggle
           ══════════════════════════════════════════════════════════ */}
       <LearningHeader
+        playbackState={
+          resolvedSource === "s3"
+            ? null
+            : playbackState === PLAYBACK_STATES.RETRYING
+            ? PLAYBACK_STATES.RETRYING
+            : vdoPlayerError
+            ? PLAYBACK_STATES.FAILED
+            : playbackState
+        }
         course={course}
         chapter={chapter}
         currentClass={cls}
@@ -2070,6 +2293,8 @@ function ClassView() {
           <div className="xl:col-span-8 space-y-6">
             {/* Cinematic Video Player Stage */}
             <VideoStage
+              retryUi={retryUi}
+              onReportIssue={() => setIssueModalOpen(true)}
               isS3Video={isS3Video}
               videoData={videoData}
               videoUrl={videoUrl}
