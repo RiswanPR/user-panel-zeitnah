@@ -1,3 +1,4 @@
+import axios from 'axios';
 import { Test, TestingModule } from '@nestjs/testing';
 import { getModelToken } from '@nestjs/mongoose';
 import {
@@ -1453,5 +1454,59 @@ describe('CoursesService — My Learning & Role Resilience', () => {
       expect(viewRes.progress.classProgress.completed).toBe(true);
       expect(viewRes.progress.classProgress.progressPercent).toBe(100);
     });
+  });
+});
+
+describe('Playback credential contract and log privacy', () => {
+  const service = Object.create(CoursesService.prototype);
+  let originalSecret: string | undefined;
+  beforeEach(() => {
+    originalSecret = process.env.VDOCIPHER_API_SECRET;
+    process.env.VDOCIPHER_API_SECRET = 'test-secret';
+  });
+  afterEach(() => {
+    if (originalSecret === undefined) delete process.env.VDOCIPHER_API_SECRET;
+    else process.env.VDOCIPHER_API_SECRET = originalSecret;
+    jest.restoreAllMocks();
+  });
+  it.each([
+    [{ otp: 'test-otp', playbackInfo: 'test-info' }, 'AVAILABLE'],
+    [{ playbackInfo: 'test-info' }, 'INVALID_RESPONSE'],
+    [{ otp: 'test-otp' }, 'INVALID_RESPONSE'],
+    [{ otp: {}, playbackInfo: 23 }, 'INVALID_RESPONSE'],
+    [null, 'INVALID_RESPONSE'],
+  ])('validates provider response %j', async (data, expected) => {
+    jest.spyOn(axios, 'post').mockResolvedValue({ data });
+    const logger = jest.spyOn(console, 'info').mockImplementation();
+    const result = await service.getVdoCipherPlaybackData('test-video');
+    expect(result.availability.status).toBe(expected);
+    expect(JSON.stringify(logger.mock.calls)).not.toMatch(
+      /test-secret|test-otp|test-info|test-video/,
+    );
+  });
+  it.each([403, 429, 502, 504])(
+    'maps upstream %i without logging payload',
+    async (status) => {
+      jest
+        .spyOn(axios, 'post')
+        .mockRejectedValue({ response: { status, data: 'SECRET' } });
+      const logger = jest.spyOn(console, 'info').mockImplementation();
+      const result = await service.getVdoCipherPlaybackData('test-video');
+      expect(result.credentials).toBeNull();
+      expect(result.availability.status).toBe(
+        status === 403
+          ? 'PROVIDER_AUTHORIZATION_FAILED'
+          : 'PROVIDER_UNAVAILABLE',
+      );
+      expect(JSON.stringify(logger.mock.calls)).not.toContain('SECRET');
+    },
+  );
+  it('classifies bounded timeout', async () => {
+    jest.spyOn(axios, 'post').mockRejectedValue({ code: 'ECONNABORTED' });
+    jest.spyOn(console, 'info').mockImplementation();
+    expect(
+      (await service.getVdoCipherPlaybackData('test-video')).availability
+        .status,
+    ).toBe('UPSTREAM_TIMEOUT');
   });
 });
